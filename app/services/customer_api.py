@@ -62,7 +62,7 @@ class ApiError(Exception):
 
 
 class KeyLimitError(ValueError):
-    """Khách đã có key đang dùng: mỗi người chỉ 1 key (Kheng 25/12/2026)."""
+    """Khách đã có key đang dùng: mỗi người chỉ 1 key."""
 
 
 @dataclass
