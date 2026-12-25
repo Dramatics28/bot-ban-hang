@@ -156,7 +156,7 @@ DOCS_VI = """<div class="top"><h1>API đại lý</h1><a href="?lang=en">English<
 ví giống như mua trên bot, và kết quả cũng được gửi vào Telegram của bạn.</p>
 <h2>1. Lấy API key</h2>
 <p>Bấm <b>🔑 API</b> trên bot hoặc nhắn admin shop để được cấp key. Key bắt đầu bằng <code>sk_live_</code>, chỉ hiện <b>một lần</b>.
-Giữ kín như mật khẩu; lộ key thì thu hồi và tạo key mới.</p>
+Giữ kín như mật khẩu; lộ key thì thu hồi và tạo key mới. Mỗi người chỉ có 1 key đang dùng.</p>
 <h2>2. Xác thực</h2>
 <p>Gửi key trong header của mọi yêu cầu:</p>
 <pre><code>X-API-Key: sk_live_xxxxxxxx</code></pre>
@@ -240,7 +240,7 @@ DOCS_EN = """<div class="top"><h1>Reseller API</h1><a href="?lang=vi">Tiếng Vi
 to the wallet exactly like bot orders, and results are also sent to your Telegram.</p>
 <h2>1. Get an API key</h2>
 <p>Tap <b>🔑 API</b> in the bot or ask the shop admin for a key. Keys start with <code>sk_live_</code> and are shown <b>once</b>.
-Keep it secret like a password; if it leaks, revoke it and create a new one.</p>
+Keep it secret like a password; if it leaks, revoke it and create a new one. Each person has one active key.</p>
 <h2>2. Authentication</h2>
 <pre><code>X-API-Key: sk_live_xxxxxxxx</code></pre>
 <p><code>Authorization: Bearer sk_live_…</code> also works. Base URL: <code>{BASE}/api/v1</code>. Responses are JSON; amounts are integer VND.</p>

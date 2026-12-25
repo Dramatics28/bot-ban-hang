@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block pgcls %}pg{% endblock %}
+{% macro hidden() %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endmacro %}
+{% block body %}
+<div class="k-head"><div><h1>CTV</h1><p>Mỗi CTV có tài khoản đăng nhập, bot và khách riêng</p></div><div class="acts"><button class="btn primary" type="button" data-dlg="ctv-moi">{{ I('plus', 'ico sm') }}Thêm CTV</button></div></div>
+<section class="k-panel"><div class="k-ph"><div><h2>Danh sách CTV</h2><p>{{ rows|length }} CTV</p></div></div>
+{% if rows %}<table class="k-tbl few"><thead><tr><th>CTV</th><th>Đăng nhập</th><th class="r">Chia lợi nhuận</th><th class="r">Đơn hàng</th><th>Trạng thái</th><th class="acts-td r"></th></tr></thead><tbody>
+{% for x in rows %}{% set c = x.p %}<tr><td><b>{{ c.display_name }}</b><small>{{ '@' ~ c.telegram_username if c.telegram_username else 'chưa có Telegram' }}</small></td>
+<td data-l="Đăng nhập">{{ x.login }}</td>
+<td class="r" data-l="Chia lợi nhuận"><span class="num">{{ '%g' % (c.commission_basis_points / 100) }}%</span></td>
+<td class="r" data-l="Đơn hàng"><span class="num">{{ x.orders }}</span></td>
+<td data-l="Trạng thái">{{ pill(x.st[0], x.st[1]) }}</td>
+<td class="acts-td r"><div class="acts"><form method="post" action="{{ P }}/ctv/{{ c.id }}/trang-thai">{{ hidden() }}{% if c.status.value == 'ACTIVE' %}<input type="hidden" name="new_status" value="PAUSED"><button class="btn danger" type="submit" data-xn="Tạm dừng {{ c.display_name }}?" data-xn-b="CTV không đăng nhập được và mọi bot của họ bị tắt cho tới khi bạn bật lại." data-xn-ok="Tạm dừng">Tạm dừng</button>{% else %}<input type="hidden" name="new_status" value="ACTIVE"><button class="btn" type="submit">Bật lại</button>{% endif %}</form></div></td></tr>
+{% endfor %}</tbody></table>
+{% else %}<div class="k-empty">{{ I('ctv') }}<b>Chưa có CTV</b></div>{% endif %}
+</section>
+{% if ctv_bots %}<section class="k-panel"><div class="k-ph"><div><h2>Bot của CTV</h2><p>Bot mới của CTV chỉ chạy sau khi bạn duyệt</p></div></div>
+<table class="k-tbl few"><thead><tr><th>Bot</th><th>CTV</th><th>Trạng thái</th><th class="acts-td r"></th></tr></thead><tbody>
+{% for x in ctv_bots %}{% set b = x.b %}<tr><td><b>{{ b.display_name }}</b><small>{{ '@' ~ b.telegram_username if b.telegram_username else 'chưa có username' }}</small></td>
+<td data-l="CTV">{{ x.ctv }}</td>
+<td data-l="Trạng thái">{% if not x.approved %}{{ pill('warn', 'Chờ duyệt') }}{% elif b.is_enabled %}{{ pill('ok', 'Đang bật') }}{% else %}{{ pill('idle', 'Đang tắt') }}{% endif %}</td>
+<td class="acts-td r"><div class="acts"><form method="post" action="{{ P }}/ctv/bot/{{ b.id }}/{{ 'bat-tat' if x.approved else 'duyet' }}">{{ hidden() }}<button class="btn{{ ' primary' if not x.approved }}" type="submit">{{ 'Duyệt và bật' if not x.approved else ('Tắt' if b.is_enabled else 'Bật') }}</button></form></div></td></tr>
+{% endfor %}</tbody></table></section>{% endif %}
+{% endblock %}
+{% block dialogs %}
+<dialog class="hp-dlg" id="ctv-moi" aria-labelledby="ctv-moi-h"><form class="hp-box" method="post" action="{{ P }}/ctv">{{ hidden() }}
+  <div class="hp-dhd"><h2 id="ctv-moi-h">Thêm CTV</h2><button type="button" class="hp-x" data-close aria-label="Đóng">{{ I('plus') }}</button></div>
+  <div class="hp-db">
+    <div class="k-field"><label for="c-ten">Tên hiển thị</label><input class="k-in" id="c-ten" name="display_name" maxlength="120" required autocomplete="off"></div>
+    <div class="k-field"><label for="c-tg">Telegram <small class="muted">(không bắt buộc)</small></label><input class="k-in" id="c-tg" name="telegram_username" maxlength="64" placeholder="không cần nhập @" autocomplete="off"></div>
+    <div class="k-field"><label for="c-dn">Tên đăng nhập</label><input class="k-in" id="c-dn" name="login_username" minlength="4" maxlength="64" required autocomplete="off" pattern="[a-zA-Z0-9._\-]{4,64}"><span class="hint">Chữ thường, số, dấu chấm, gạch dưới hoặc gạch ngang</span></div>
+    <div class="k-field"><label for="c-mk">Mật khẩu ban đầu</label><input class="k-in" id="c-mk" name="login_password" type="password" minlength="8" maxlength="128" required autocomplete="new-password"><span class="hint">Ít nhất 8 ký tự</span></div>
+    <div class="k-field"><label for="c-hh">Chia lợi nhuận (%)</label><input class="k-in" id="c-hh" name="commission_percent" type="number" min="0" max="100" step="0.01" value="0"></div>
+    <div class="k-field"><label for="c-gc">Ghi chú nội bộ</label><input class="k-in" id="c-gc" name="notes" maxlength="1000"></div>
+  </div>
+  <div class="hp-ft"><button type="button" class="btn" data-close>Huỷ</button><button type="submit" class="btn primary">Thêm CTV</button></div>
+</form></dialog>
+{% endblock %}

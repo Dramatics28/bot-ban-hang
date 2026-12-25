@@ -601,6 +601,22 @@ async def owner_item(session, item_id: uuid.UUID) -> tuple[InventoryItem, Produc
     return item, product
 
 
+@router.post("/kho/{product_id}/xoa-nhieu")
+async def delete_items(
+    product_id: uuid.UUID,
+    identity: Checked,
+    session: Session,
+    dong: Annotated[list[uuid.UUID] | None, Form()] = None,
+):
+    product = await stock_product(session, product_id)
+    return await run_old(
+        f"{P}/kho/{product.id}",
+        lambda: old.bulk_delete_inventory_items(
+            product.id, identity.username, session, dong or []
+        ),
+    )
+
+
 @router.get("/kho/dong/{item_id}")
 async def item_page(item_id: uuid.UUID, request: Request, identity: Owner, session: Session):
     item, product = await owner_item(session, item_id)

@@ -4,22 +4,17 @@ Everything here only reads rows that already exist (no new status, no migration,
 call), so a failure can only hide a number, never break a page.
 """
 
-import asyncio
 import logging
-from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from fastapi import Request
 from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.orm import selectinload
 
-from app.db.session import SessionLocal
 from app.models.catalog import Product, ProductType
 from app.models.order import Order, OrderItem, OrderStatus
-from app.models.organization import AdminNotification, AdminRole
+from app.models.organization import AdminNotification
 from app.models.payment import ServiceWorkOrder, ServiceWorkStatus
-from app.services.admin_auth import read_session_token
 
 logger = logging.getLogger(__name__)
 
@@ -46,16 +41,6 @@ DONE_JOB_STATUSES = (
     ServiceWorkStatus.SENDING,
     ServiceWorkStatus.SENT,
 )
-
-
-@dataclass(frozen=True)
-class AdminBadges:
-    manual_orders: int
-    notifications: int
-
-
-# Set once per admin page request (load_admin_badges); render_admin_page reads it.
-ADMIN_BADGES: ContextVar[AdminBadges | None] = ContextVar("admin_badges", default=None)
 
 
 def _aware(value: datetime) -> datetime:
@@ -328,27 +313,3 @@ def manual_order_state(order: Order, job: ServiceWorkOrder | None) -> tuple[str,
     if status in (ServiceWorkStatus.SUBMITTED, ServiceWorkStatus.SENDING):
         return "Đang gửi cho khách", "neutral"
     return "Đã giao", "success"
-
-
-async def load_admin_badges(request: Request) -> None:
-    """App-wide dependency: count the two sidebar badges once per admin page view.
-
-    render_admin_page is synchronous and has no DB session, so the numbers travel in a
-    ContextVar. Any failure or a slow database just means "no badge", never a broken page.
-    """
-    path = request.url.path
-    old_admin = path in ("/admin", "/admin-cu") or path.startswith("/admin/")
-    if request.method != "GET" or not old_admin:
-        return
-    identity = read_session_token(request.cookies.get("admin_session", ""))
-    if identity is None or identity.role != AdminRole.OWNER:
-        return
-    try:
-        async with asyncio.timeout(3), SessionLocal() as session:
-            ADMIN_BADGES.set(
-                AdminBadges(
-                    await count_manual_waiting(session), await count_unread_notifications(session)
-                )
-            )
-    except Exception:
-        logger.warning("Không đếm được huy hiệu thanh bên admin", exc_info=True)

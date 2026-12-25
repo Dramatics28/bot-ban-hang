@@ -88,7 +88,7 @@ function mount(el,o){o=o||{};if(el.peMounted)return el;el.peMounted=1;var fmt=o.
   el.peInsert=function(fb,id,range){var tmp=document.createElement('span');tmp.innerHTML=span(fb,id,!okId(id));var n=tmp.firstChild;
     if(range&&el.contains(range.startContainer)){range.deleteContents();range.insertNode(n);range.setStartAfter(n)}else el.appendChild(n);upd();changed(el);return n};
   el.peUpd=upd;
-  // đọc .value như ô gõ cũ: trả về chữ theo định dạng của ô (dang-nhom.js, tb-gui.js dùng)
+  // đọc .value như ô gõ cũ: trả về chữ theo định dạng của ô (tb-gui.js dùng)
   Object.defineProperty(el,'value',{configurable:true,get:function(){return el.peGet(o.valueFmt||fmt)},set:function(v){el.peSet(v)}});
   if(o.text!=null)el.peSet(o.text);else upd();
   return el}

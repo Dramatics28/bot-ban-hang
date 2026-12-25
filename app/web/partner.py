@@ -79,7 +79,7 @@ async def require_partner(
         raise HTTPException(
             status_code=status.HTTP_303_SEE_OTHER,
             detail="Cần đăng nhập CTV",
-            headers={"Location": "/admin/login"},
+            headers={"Location": "/admin-moi/dang-nhap"},
         )
     account = await session.get(AdminAccount, identity.account_id)
     partner = await session.get(Partner, account.partner_id) if account else None
@@ -92,7 +92,7 @@ async def require_partner(
         raise HTTPException(
             status_code=status.HTTP_303_SEE_OTHER,
             detail="Tài khoản CTV đã bị tạm dừng",
-            headers={"Location": "/admin/login"},
+            headers={"Location": "/admin-moi/dang-nhap"},
         )
     return PartnerPrincipal(account=account, partner=partner)
 

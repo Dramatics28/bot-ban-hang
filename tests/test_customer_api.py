@@ -158,7 +158,16 @@ async def test_admin_creates_shows_once_and_revokes(maker):  # noqa: F811
     async with client() as c:
         page = await c.get(page_url)
         assert page.status_code == 200 and "API đại lý" in page.text and "web A" in page.text
-        made = await c.post(f"{page_url}/api-key", data={"csrf": csrf_of(page.text), "bot_id": str(d["bot"]), "name": "web B"})
+        form = {"csrf": csrf_of(page.text), "bot_id": str(d["bot"]), "name": "web B"}
+        assert "Tạo API key" not in page.text  # đang có key: mỗi người chỉ 1
+        for url in (f"{page_url}/api-key", f"/admin-moi/api/{d['user']}/key"):
+            second = await c.post(url, data=form)
+            assert second.status_code == 303 and "loi=" in second.headers["location"]
+        async with maker() as s:
+            assert len(list(await s.scalars(select(CustomerApiKey)))) == 1
+        await c.post(f"{page_url}/api-key/{d['key']}/thu-hoi", data=form)
+        assert "Tạo API key" in (await c.get(page_url)).text
+        made = await c.post(f"{page_url}/api-key", data=form)
         assert made.status_code == 200 and made.headers["cache-control"] == "no-store"
         raw = re.search(r'id="api-new" value="(sk_live_[^"]+)"', made.text).group(1)
         assert "location" not in made.headers
@@ -173,7 +182,7 @@ async def test_admin_creates_shows_once_and_revokes(maker):  # noqa: F811
         assert (await c.post(f"{page_url}/api-key", data={"bot_id": str(d["bot"])})).status_code == 403
     async with client(None) as c:
         assert (await c.get("/api/v1/me", headers=h(raw))).status_code == 401
-        assert (await c.get("/api/v1/me", headers=h(d["raw"]))).status_code == 200
+        assert (await c.get("/api/v1/me", headers=h(d["raw"]))).status_code == 401
 
 
 class FakeMessage:
@@ -217,8 +226,17 @@ async def test_bot_button_creates_lists_and_revokes_own_key(maker, monkeypatch):
     text, kb = menu.message.sent[0]
     assert "API đại lý" in text and "sk_live_" in text  # key admin đã tạo cho khách
     buttons = [b for row in kb.inline_keyboard for b in row]
-    assert buttons[0].callback_data == "api_new"
+    # mỗi người 1 key: có key rồi thì không còn nút tạo, bấm nút cũ cũng không ra key thứ 2
+    assert [b.callback_data for b in buttons[:-1]] == [f"api_del:{d['key']}"]
     assert buttons[-1].url == "https://shop.test/api/docs?lang=vi"
+    stale = FakeCallback("api_new")
+    await handlers.api_new(stale)
+    assert stale.message.sent == [] and "chỉ có 1 API key" in stale.alerts[0]
+    async with client(None) as c:  # key cũ vẫn chạy
+        assert (await c.get("/api/v1/me", headers=h(d["raw"]))).status_code == 200
+    first = FakeCallback(f"api_del:{d['key']}")
+    await handlers.api_delete(first)
+    assert first.message.edited[-1][1].inline_keyboard[0][0].callback_data == "api_new"
 
     new = FakeCallback("api_new")
     await handlers.api_new(new)
@@ -239,9 +257,7 @@ async def test_bot_button_creates_lists_and_revokes_own_key(maker, monkeypatch):
     await handlers.api_delete(gone)
     async with client(None) as c:
         assert (await c.get("/api/v1/me", headers=h(raw))).status_code == 401
-    assert "Thu hồi" not in str(gone.message.edited[-1][1]) or len(
-        [b for row in gone.message.edited[-1][1].inline_keyboard for b in row if b.callback_data and b.callback_data.startswith("api_del")]
-    ) == 1  # còn đúng key admin tạo
+    assert gone.message.edited[-1][1].inline_keyboard[0][0].callback_data == "api_new"
 
 
 async def test_bot_button_respects_api_access(maker, monkeypatch):  # noqa: F811
@@ -334,3 +350,35 @@ async def test_no_key_for_disabled_bot_and_page_hides_it(maker):  # noqa: F811
         assert f'name="bot_id" value="{dead_id}"' not in page.text
         assert f'<option value="{dead_id}"' not in page.text
         assert f'name="bot_id" value="{d["bot"]}"' in page.text
+
+
+async def test_key_on_another_bot_counts_and_shows(maker, monkeypatch):  # noqa: F811
+    """Key ở bot A: sang bot B vẫn thấy key đó, không tạo thêm được."""
+    from app.bot import handlers
+
+    d = await seed(maker)
+    async with maker() as s:
+        store = await s.scalar(select(Store))
+        s.add(BotInstance(store_id=store.id, display_name="Bot B", telegram_bot_id=1000))
+        await s.commit()
+    monkeypatch.setattr(handlers, "SessionLocal", maker)
+    menu = FakeCallback("api_info", bot_id=1000)
+    await handlers.api_info(menu)
+    datas = [b.callback_data for row in menu.message.sent[0][1].inline_keyboard for b in row]
+    assert f"api_del:{d['key']}" in datas and "api_new" not in datas
+    again = FakeCallback("api_new", bot_id=1000)
+    await handlers.api_new(again)
+    assert again.message.sent == [] and "chỉ có 1 API key" in again.alerts[0]
+
+
+async def test_api_table_one_action_per_state(maker):  # noqa: F811
+    """Có key: chỉ nút Thu hồi key. Thu hồi rồi: chỉ nút Tạo key, key cũ gom vào mục thu gọn."""
+    d = await seed(maker)
+    async with client() as c:
+        page = (await c.get("/admin-moi/api")).text
+        assert "Thu hồi key</button>" in page and "Tạo key</button>" not in page
+        assert "key đã thu hồi" not in page
+        await c.post(f"/admin-moi/api/key/{d['key']}/thu-hoi", data={"csrf": csrf_of(page)})
+        page = (await c.get("/admin-moi/api")).text
+        assert "Thu hồi key</button>" not in page and "Tạo key</button>" in page
+        assert "1 key đã thu hồi" in page

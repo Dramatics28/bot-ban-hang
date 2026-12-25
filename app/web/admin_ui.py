@@ -1,6 +1,5 @@
 import html
 
-from app.services.admin_overview import ADMIN_BADGES
 from app.web.brand_icon import BRAND_ICON_URI
 
 
@@ -59,17 +58,6 @@ def catalog_emoji_field(field_id: str, value: str | None, *, category: bool = Fa
         f"<div class='emoji-options'>{buttons}</div>"
         f"<span class='field-hint' id='{field_id}-hint'>Chọn hoặc dán emoji của bạn. "
         "Để trống để dùng biểu tượng mặc định.</span></div>"
-    )
-
-
-def custom_emoji_field(field_id: str, value: str | None) -> str:
-    return (
-        f"<div class='field custom-emoji-field'><label for='{field_id}'>ID emoji Premium (không bắt buộc)</label>"
-        f"<input id='{field_id}' name='custom_emoji_id' maxlength='32' inputmode='numeric' "
-        f"pattern='[0-9]*' value='{html.escape(value or '', quote=True)}' "
-        f"placeholder='Dán ID, chỉ gồm chữ số' aria-describedby='{field_id}-hint'>"
-        f"<span class='field-hint' id='{field_id}-hint'>Bot hiện emoji Premium này trước tên; "
-        "nếu Telegram không hiện được thì dùng biểu tượng ở trên. Để trống nếu không dùng.</span></div>"
     )
 
 
@@ -720,113 +708,6 @@ def order_badge(status: str, label: str) -> str:
     return f"<span class='badge badge-{tone}'>{html.escape(label)}</span>"
 
 
-def nav_badge(count: int) -> str:
-    if count <= 0:
-        return ""
-    return f"<b class='nav-badge' aria-label='{count} mục cần xem'>{count if count < 100 else '99+'}</b>"
-
-
-def render_admin_page(title: str, body: str, active: str) -> str:
-    nav_groups = [
-        (
-            "Bán hàng",
-            "receipt",
-            [
-                ("orders", "/admin/orders", "Đơn hàng"),
-                ("manual-orders", "/admin/manual-orders", "Đơn giao tay"),
-                ("warranty", "/admin/warranty", "Đổi trả & bảo hành"),
-                ("customers", "/admin/customers", "Khách Telegram"),
-                ("partners", "/admin/partners", "Đối tác / CTV"),
-            ],
-        ),
-        (
-            "Hàng hóa",
-            "box",
-            [
-                ("products", "/admin/products", "Sản phẩm"),
-                ("catalog", "/admin/catalog", "Danh mục"),
-                ("inventory", "/admin/inventory", "Kho hàng"),
-                ("inventory-items", "/admin/inventory/items", "Dữ liệu kho"),
-                ("inventory-sold", "/admin/inventory/sold", "Tài khoản đã bán"),
-                ("suppliers", "/admin/suppliers", "Nguồn hàng API"),
-            ],
-        ),
-        (
-            "Thông báo",
-            "bell",
-            [
-                ("customer-notifications", "/admin/customer-notifications", "Gửi tới khách"),
-                ("notifications", "/admin/notifications", "Thông báo nội bộ"),
-                ("notification-settings", "/admin/settings/notifications", "Cài đặt thông báo"),
-            ],
-        ),
-        (
-            "Tài chính",
-            "wallet",
-            [
-                ("transactions", "/admin/transactions", "Giao dịch"),
-                ("ledger", "/admin/wallet-ledger", "Biến động số dư"),
-                ("payments", "/admin/settings/payments", "Cấu hình thanh toán"),
-            ],
-        ),
-        (
-            "Quản trị",
-            "gear",
-            [
-                ("bots", "/admin/bots", "Bot của tôi"),
-                ("staff", "/admin/staff", "Nhân viên"),
-                ("maintenance", "/admin/maintenance", "Dọn dữ liệu"),
-                ("api", "/docs", "Tài liệu API"),
-            ],
-        ),
-    ]
-    active_aliases = {
-        "sales": "orders",
-        "notification-center": "notifications",
-        "finance": "transactions",
-        "system": "maintenance",
-    }
-    effective_active = active_aliases.get(active, active)
-    badges = ADMIN_BADGES.get()  # None when counting failed: pages just show no badge
-    counts = (
-        {"manual-orders": badges.manual_orders, "notifications": badges.notifications}
-        if badges
-        else {}
-    )
-    nav = f"<a class='nav-link{' active' if active == 'dashboard' else ''}' href='/admin-cu'>"
-    nav += f"{icon('home')}<span>Tổng quan</span></a>"
-    for label, icon_name, items in nav_groups:
-        group_active = any(key == effective_active for key, _href, _item_label in items)
-        sublinks = "".join(
-            f"<a class='nav-sublink{' active' if key == effective_active else ''}' href='{href}'>"
-            f"<span>{html.escape(item_label)}</span>{nav_badge(counts.get(key, 0))}</a>"
-            for key, href, item_label in items
-        )
-        group_count = sum(counts.get(key, 0) for key, _href, _item_label in items)
-        nav += (
-            f"<details class='nav-group{' active' if group_active else ''}' {'open' if group_active else ''}>"
-            f"<summary>{icon(icon_name)}<span>{html.escape(label)}</span>{nav_badge(group_count)}</summary>"
-            f"<div class='nav-sublist'>{sublinks}</div></details>"
-        )
-    menu_button = MOBILE_MENU_BUTTON.replace("</button>", f"{nav_badge(sum(counts.values()))}</button>")
-    return f"""<!doctype html><html lang="vi"><head><meta charset="utf-8">
-    <meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>{html.escape(title)} · Telegram Store</title><style>{STYLES}</style>{FAVICON}</head>
-    <body><div class="app-shell"><aside class="sidebar">
-      <a class="brand" href="/admin-cu"><span class="brand-mark">{BRAND_IMG}</span>
-        <span>Telegram Store</span></a>
-      {menu_button}<nav class="nav-list" id="site-nav">{nav}</nav>
-      <div class="sidebar-foot"><div class="owner"><span class="owner-avatar">O</span>
-        <span>Chủ cửa hàng<small>Toàn quyền quản trị</small></span></div>
-        <form method="post" action="/admin/logout" style="margin-top:14px">
-          <button class="table-action text-button" type="submit">Đăng xuất</button>
-        </form></div>
-    </aside><main class="main"><header class="topbar">
-      <div class="breadcrumb">Quản trị / <strong>{html.escape(title)}</strong></div>
-      <div class="topbar-note"><span class="live-dot"></span>Trang quản trị đang mở</div>
-    </header>{body}</main></div>{TABLE_LABELS_SCRIPT}{SEARCHABLE_SELECT_SCRIPT}{MONEY_INPUT_SCRIPT}</body></html>"""
-
-
 def render_partner_page(
     title: str,
     body: str,
@@ -892,26 +773,3 @@ def render_staff_page(title: str, body: str, username: str, active: str = "order
     </header>{body}</main></div>{TABLE_LABELS_SCRIPT}{SEARCHABLE_SELECT_SCRIPT}{MONEY_INPUT_SCRIPT}</body></html>"""
 
 
-def render_login_page(error: bool) -> str:
-    error_html = (
-        "<div class='error'>Sai tài khoản hoặc mật khẩu. Vui lòng kiểm tra và thử lại.</div>"
-        if error
-        else ""
-    )
-    return f"""<!doctype html><html lang="vi"><head><meta charset="utf-8">
-    <meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>Đăng nhập · Telegram Store</title><style>{STYLES}</style>{FAVICON}</head><body>
-    <main class="login-page"><section class="login-shell">
-      <div class="login-story"><div><span class="brand-mark">{BRAND_IMG}</span>
-        <h1>Điều hành cửa hàng trong một màn hình.</h1>
-        <p>Quản lý sản phẩm, tồn kho và đơn Telegram với dữ liệu được bảo vệ.</p></div>
-        <div class="login-status"><span class="live-dot"></span>Quản trị cửa hàng Telegram</div>
-      </div><div class="login-form"><h2>Chào mừng trở lại</h2>
-        <p>Đăng nhập để tiếp tục quản trị cửa hàng.</p>{error_html}
-        <form method="post" action="/admin/login">
-          <div class="field"><label for="username">Tài khoản</label>
-            <input id="username" name="username" autocomplete="username" required></div>
-          <div class="field"><label for="password">Mật khẩu</label>
-            <input id="password" type="password" name="password" autocomplete="current-password" required></div>
-          <button class="btn btn-primary" type="submit">Đăng nhập {icon("arrow", 18)}</button>
-        </form></div></section></main></body></html>"""

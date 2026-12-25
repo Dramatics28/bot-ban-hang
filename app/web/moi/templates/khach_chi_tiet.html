@@ -65,7 +65,8 @@
     {% for k in api_keys %}<tr><td><span class="k-key">{{ k.key_prefix }}…</span>{% if k.name %} · {{ k.name }}{% endif %}<small>{{ bot_names.get(k.bot_instance_id, 'bot khác') }} · {% if k.revoked_at %}đã thu hồi {{ k.revoked_at|dt }}{% elif k.last_used_at %}dùng lần cuối {{ k.last_used_at|dt }}{% else %}chưa dùng{% endif %}</small></td>
     <td class="r">{% if not k.revoked_at %}<form method="post" action="{{ P }}/khach-hang/{{ u.id }}/api-key/{{ k.id }}/thu-hoi">{{ hidden() }}<button class="btn danger" type="button" data-xn="Thu hồi key {{ k.key_prefix }}…?" data-xn-b="Mọi lệnh API dùng key này sẽ bị từ chối ngay. Không hoàn tác được." data-xn-ok="Thu hồi">Thu hồi</button></form>{% endif %}</td></tr>{% endfor %}
     </tbody></table>{% else %}<p class="muted">Khách chưa có API key.</p>{% endif %}
-    {% if user_bots %}<form class="k-form" method="post" action="{{ P }}/khach-hang/{{ u.id }}/api-key">{{ hidden() }}
+    {% if api_keys|rejectattr('revoked_at')|list %}<p class="muted">Mỗi người chỉ có 1 key. Muốn đổi key thì thu hồi key đang dùng rồi tạo key mới.</p>
+    {% elif user_bots %}<form class="k-form" method="post" action="{{ P }}/khach-hang/{{ u.id }}/api-key">{{ hidden() }}
       {% if user_bots|length > 1 %}<div class="k-field"><label for="api-bot">Bán theo bot</label><select id="api-bot" name="bot_id">{% for b in user_bots %}<option value="{{ b.id }}">{{ bot_names[b.id] }}</option>{% endfor %}</select></div>
       {% else %}<input type="hidden" name="bot_id" value="{{ user_bots[0].id }}">{% endif %}
       <div class="k-field"><label for="api-name">Ghi chú key</label><input class="k-in" id="api-name" name="name" maxlength="80" placeholder="Ví dụ: web đại lý A"></div>

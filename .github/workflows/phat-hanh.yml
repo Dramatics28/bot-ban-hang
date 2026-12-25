@@ -1,0 +1,19 @@
+name: Phát hành
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  phat-hanh:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Tạo Release từ ghi chú của tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          sha=$(gh api "repos/$REPO/git/ref/tags/$TAG" --jq .object.sha)
+          gh api "repos/$REPO/git/tags/$sha" --jq .message > ghi-chu.md
+          gh release create "$TAG" --repo "$REPO" --verify-tag --title "Bản ${TAG#v}" --notes-file ghi-chu.md

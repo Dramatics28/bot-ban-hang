@@ -2,8 +2,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, Request, status
-from fastapi.responses import RedirectResponse
+from fastapi import Depends, FastAPI, Request
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -11,14 +10,11 @@ from app.core.config import get_settings
 from app.web.touch_icon import router as touch_icon_router
 from app.services.admin_auth import SESSION_SECONDS, create_session_token, read_session_token
 from app.db.session import get_session
-from app.services.admin_overview import load_admin_badges
 from app.services.heartbeat import run_external_heartbeat
-from app.web.admin import router as admin_router
 from app.web.moi import router as moi_router
+from app.web.old_links import router as old_links_router
 from app.web.partner import router as partner_router
 from app.web.staff import router as staff_router
-from app.web.suppliers import router as supplier_router
-from app.web.warranty import router as warranty_router
 from app.web.webhooks import router as webhook_router
 from app.web.customer_api import router as customer_api_router
 
@@ -54,7 +50,6 @@ app = FastAPI(
     docs_url=None,
     redoc_url=None,
     openapi_url=None,
-    dependencies=[Depends(load_admin_badges)],  # sidebar numbers for admin pages
 )
 
 
@@ -76,19 +71,12 @@ async def renew_admin_session(request: Request, call_next):
 
 
 app.include_router(touch_icon_router)
-app.include_router(admin_router)
 app.include_router(moi_router)
-app.include_router(supplier_router)
-app.include_router(warranty_router)
+app.include_router(old_links_router)
 app.include_router(partner_router)
 app.include_router(staff_router)
 app.include_router(webhook_router)
 app.include_router(customer_api_router)
-
-
-@app.get("/", include_in_schema=False)
-async def home() -> RedirectResponse:
-    return RedirectResponse("/admin", status_code=status.HTTP_303_SEE_OTHER)
 
 
 @app.get("/health")

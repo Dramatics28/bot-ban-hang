@@ -5,9 +5,9 @@
 <div class="k-head"><div><a class="k-back" href="{{ P }}/san-pham/{{ p.id }}">{{ I('right', 'ico sm') }}Sửa sản phẩm</a><h1>Kho · {{ p.name }}</h1><p>{{ category.name if category else 'Chưa có danh mục' }} · {{ 'Giao tự động' if auto else 'Không giao từ kho' }}</p></div>
   <div class="acts"><a class="btn" href="{{ P }}/kho">Tất cả kho</a></div></div>
 <div class="k-grid2"><div>
-<section class="k-panel"><div class="k-ph"><div><h2>Trong kho</h2><p>{{ n_left }} còn · {{ n_sold }} đã bán{% if n_total > rows|length %} · hiện {{ rows|length }} / {{ n_total }} dòng{% endif %}</p></div></div>
+<section class="k-panel"><div class="k-ph"><div><h2>Trong kho</h2><p>{{ n_left }} còn · {{ n_sold }} đã bán{% if n_total > rows|length %} · hiện {{ rows|length }} / {{ n_total }} dòng{% endif %}</p></div>{% if rows|length > 1 %}<form id="xn-f" method="post" action="{{ P }}/kho/{{ p.id }}/xoa-nhieu">{{ hidden() }}<button class="btn danger" type="submit" id="xn-b" disabled data-xn="Xoá các dòng đã chọn?" data-xn-b="Dòng chưa bán bị xoá hẳn, không lấy lại được. Dòng đã giao cho khách chỉ xoá nội dung, đơn vẫn giữ." data-xn-ok="Xoá các dòng đã chọn">Xoá đã chọn</button></form>{% endif %}</div>
 {% if rows %}<table class="k-tbl few{{ ' rc' if rows|length <= 5 }}"><thead><tr><th>Nội dung</th><th>Nhập lúc</th><th>Trạng thái</th><th class="acts-td r"></th></tr></thead><tbody>
-{% for x in rows %}{% set i = x.i %}<tr><td><span class="k-key">{{ x.text }}</span>{% if i.cost_vnd %}<small>giá nhập {{ i.cost_vnd|vnd }}</small>{% endif %}</td>
+{% for x in rows %}{% set i = x.i %}<tr><td>{% if rows|length > 1 and i.status.value != 'RESERVED' %}<input type="checkbox" form="xn-f" name="dong" value="{{ i.id }}" aria-label="Chọn {{ x.text }}" style="width:18px;height:18px;margin-right:8px;vertical-align:middle;accent-color:var(--accent)">{% endif %}<span class="k-key">{{ x.text }}</span>{% if i.cost_vnd %}<small>giá nhập {{ i.cost_vnd|vnd }}</small>{% endif %}</td>
 <td data-l="Nhập lúc"><span class="num">{{ i.created_at|dt('%d/%m/%Y') }}</span></td>
 <td data-l="Trạng thái">{{ pill(x.st[0], x.st[1]) }}</td>
 <td class="acts-td r"><div class="acts">{% if i.status.value in ('AVAILABLE', 'DISABLED') %}<a class="btn" href="{{ P }}/kho/dong/{{ i.id }}">Sửa</a>{% elif i.status.value == 'SOLD' and i.sold_order_id %}<a class="btn" href="{{ P }}/don-hang/{{ i.sold_order_id }}">Xem đơn</a>{% endif %}
@@ -24,4 +24,5 @@
   <div><button class="btn primary" type="submit">{{ I('plus', 'ico sm') }}Thêm vào kho</button></div>
 </form>{% endif %}
 </div></section></div></div>
+<script>(function(){var b=document.getElementById('xn-b');if(!b)return;function f(){var n=document.querySelectorAll('input[name=dong]:checked').length;b.disabled=!n;b.textContent=n?'Xoá đã chọn ('+n+')':'Xoá đã chọn'}document.addEventListener('change',f);f()})()</script>
 {% endblock %}

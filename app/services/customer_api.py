@@ -18,7 +18,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import decrypt_secret
@@ -44,7 +44,6 @@ from app.models.user import User, UserStatus
 from app.services.catalog import get_stock_count, product_shop_state
 
 KEY_START = "sk_live_"
-MAX_KEYS_PER_USER = 5
 TOUCH_EVERY = timedelta(minutes=1)
 STATUS = {
     OrderStatus.PENDING_PAYMENT: "pending",
@@ -60,6 +59,10 @@ class ApiError(Exception):
     def __init__(self, status: int, code: str, message: str):
         super().__init__(message)
         self.status, self.code, self.message = status, code, message
+
+
+class KeyLimitError(ValueError):
+    """Khách đã có key đang dùng: mỗi người chỉ 1 key (Kheng 25/12/2026)."""
 
 
 @dataclass
@@ -82,15 +85,23 @@ def new_key() -> tuple[str, str, str]:
 async def create_key(
     session: AsyncSession, *, user: User, bot: BotInstance, name: str, created_by: str
 ) -> tuple[CustomerApiKey, str]:
-    active = await session.scalars(
-        select(CustomerApiKey.id).where(
-            CustomerApiKey.user_id == user.id, CustomerApiKey.revoked_at.is_(None)
-        )
-    )
     if not bot.is_enabled or bot.approval_status != BotApprovalStatus.APPROVED:
         raise ValueError(f"Bot {bot.display_name} đang tắt, key gắn vào đó sẽ bị từ chối. Chọn bot khác")
-    if len(list(active)) >= MAX_KEYS_PER_USER:
-        raise ValueError(f"Mỗi khách tối đa {MAX_KEYS_PER_USER} key đang dùng, hãy thu hồi bớt")
+    # Ghi vào dòng khách trước khi đếm: bấm 2 lần liền nhau cũng không ra 2 key.
+    await session.execute(
+        update(User)
+        .where(User.id == user.id)
+        .values(api_enabled=User.api_enabled)
+        .execution_options(synchronize_session=False)
+    )
+    if await session.scalar(
+        select(CustomerApiKey.id)
+        .where(CustomerApiKey.user_id == user.id, CustomerApiKey.revoked_at.is_(None))
+        .limit(1)
+    ):
+        raise KeyLimitError(
+            "Mỗi người chỉ có 1 API key, người này đã có key đang dùng. Thu hồi key cũ rồi tạo key mới"
+        )
     raw, prefix, digest = new_key()
     key = CustomerApiKey(
         user_id=user.id, bot_instance_id=bot.id, name=name.strip()[:80],

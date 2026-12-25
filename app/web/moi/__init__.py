@@ -1,4 +1,4 @@
-"""Web quản trị mới (/admin-moi), chạy song song với /admin cũ."""
+"""Web quản trị (/admin-moi)."""
 
 from fastapi import APIRouter
 
@@ -10,6 +10,7 @@ from app.web.moi import (  # noqa: E402,F401  (đăng ký route)
     bots,
     catalog,
     compare,
+    ctv,
     customers,
     finance,
     images,

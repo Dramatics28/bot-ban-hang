@@ -516,6 +516,8 @@ async def save_product(
     product_type: Annotated[ProductType | None, Form()] = None,
     markup_vnd: Annotated[str, Form(max_length=15)] = "",
     auto_price: Annotated[bool, Form()] = False,
+    co_bao_hang: Annotated[bool, Form()] = False,  # form có ô "Báo khách khi nguồn có hàng lại"
+    notify_on_restock: Annotated[bool, Form()] = False,
     nhan_vien: Annotated[str | None, Form(max_length=40)] = None,  # None = ô không có trên form
 ):
     back = f"{P}/san-pham/{product_id}"
@@ -535,6 +537,8 @@ async def save_product(
                 SupplierPricingMode.FIXED if auto_price else SupplierPricingMode.MANUAL
             )
             each.markup_value = int(digits)
+            if co_bao_hang:
+                each.notify_on_restock = notify_on_restock
     if nhan_vien is not None:
         staff = None
         if nhan_vien:

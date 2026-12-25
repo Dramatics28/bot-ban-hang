@@ -717,8 +717,8 @@ async def _api_screen(session, user: User, bot_instance: BotInstance, language: 
         await session.scalars(
             select(CustomerApiKey)
             .where(
+                # mọi bot: mỗi người chỉ 1 key nên phải thấy (và thu hồi được) key tạo ở bot khác
                 CustomerApiKey.user_id == user.id,
-                CustomerApiKey.bot_instance_id == bot_instance.id,
                 CustomerApiKey.revoked_at.is_(None),
             )
             .order_by(CustomerApiKey.created_at)
@@ -738,7 +738,11 @@ async def _api_screen(session, user: User, bot_instance: BotInstance, language: 
     else:
         lines.append(t(language, "api_keys_none"))
     docs = _docs_url()
-    rows = [[InlineKeyboardButton(text=t(language, "api_create"), callback_data="api_new")]]
+    rows = (
+        []
+        if keys
+        else [[InlineKeyboardButton(text=t(language, "api_create"), callback_data="api_new")]]
+    )
     rows += [
         [
             InlineKeyboardButton(
@@ -757,7 +761,7 @@ async def _api_screen(session, user: User, bot_instance: BotInstance, language: 
 @router.callback_query(F.data == "api_new")
 async def api_new(callback: CallbackQuery) -> None:
     from app.models.user import UserStatus
-    from app.services.customer_api import create_key
+    from app.services.customer_api import KeyLimitError, create_key
 
     async with SessionLocal() as session:
         user = await _find_user(session, callback.from_user.id)
@@ -776,6 +780,9 @@ async def api_new(callback: CallbackQuery) -> None:
             _key, raw = await create_key(
                 session, user=user, bot=bot_instance, name="Tạo trên bot", created_by="bot"
             )
+        except KeyLimitError:
+            await callback.answer(t(language, "api_limit"), show_alert=True)
+            return
         except ValueError as exc:
             await callback.answer(str(exc)[:190], show_alert=True)
             return

@@ -137,6 +137,29 @@ async def picture(kind: str, obj_id: uuid.UUID, identity: Owner, session: Sessio
     return emoji_svg(default_icon(obj.icon_emoji))
 
 
+BOT_IMAGES = {
+    "dm": (Category, "image"),
+    "sp": (Product, "image"),
+    "huong-dan": (Product, "post_purchase_image"),
+}
+
+
+@router.get("/anh-bot/{kind}/{obj_id}")
+async def bot_picture(kind: str, obj_id: uuid.UUID, identity: Owner, session: Session):
+    """Đúng ảnh bot đang gửi khách (trang Sửa sản phẩm, Sửa danh mục)."""
+    model, field = BOT_IMAGES.get(kind, (None, ""))
+    obj = await session.get(model, obj_id) if model else None
+    data = getattr(obj, f"{field}_data", None)
+    mime = getattr(obj, f"{field}_mime", None)
+    if not data or not mime:
+        raise HTTPException(404, "Không tìm thấy ảnh")
+    return Response(
+        data,
+        media_type=mime,
+        headers={"Cache-Control": "private, max-age=300", "X-Content-Type-Options": "nosniff"},
+    )
+
+
 def emoji_svg(icon: str) -> Response:
     icon = html.escape(icon)
     svg = (

@@ -12,7 +12,7 @@
 {% set KHAC = [
   ('khach-hang', 'Khách hàng', 'users', P ~ '/khach-hang'),
   ('api', 'Quản lý API', 'key', P ~ '/api'),
-  ('ctv', 'CTV', 'ctv', ''),
+  ('ctv', 'CTV', 'ctv', P ~ '/ctv'),
   ('tai-chinh', 'Tài chính', 'wallet', P ~ '/tai-chinh'),
   ('thong-bao', 'Thông báo', 'bell', P ~ '/thong-bao'),
   ('cai-dat', 'Cài đặt', 'gear', P ~ '/bot'),
@@ -40,7 +40,6 @@
         {% for b in bots %}<label class="hk-r"><input type="radio" name="bot" value="{{ b.id }}"{% if scope_bot and scope_bot.id == b.id %} checked{% endif %} onchange="this.form.submit()"><span>{{ b.name }}</span></label>{% endfor %}
       </form>{% endif %}<div class="hk-sep"></div>
       <a class="hk-m" href="{{ P }}/giao-dien">{{ I('sliders', 'ico sm') }}Giao diện</a><a class="hk-m" href="{{ P }}/nhan-vien">{{ I('users', 'ico sm') }}Admin &amp; nhân viên</a>
-      <a class="hk-m cu" href="/admin-cu">{{ I('home', 'ico sm') }}Web cũ</a>
       <form method="post" action="{{ P }}/dang-xuat"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="hk-m">{{ I('logout', 'ico sm') }}Đăng xuất</button></form></div></div>
 </div>
 {% endmacro %}
@@ -61,15 +60,15 @@
 {% if k == 'd' %}
 <div class="dapp">
   <aside class="dside"><div class="dlogo"><span>{{ I('logo', 'ico sm') }}</span>{{ shop_name }}</div>
-    <div class="dscroll"><nav class="dnav" aria-label="Bán hàng">{% for key, t, ic, h, n, bub in MAIN %}<a href="{{ h }}"{{ cur(sec == key) }} title="{{ t }}"><span class="bub {{ bub }}">{{ I(ic, 'ico sm') }}</span>{{ t }}{% if n %}<span class="n">{{ n }}</span>{% endif %}{% if key == 'dang-nhom' %}{{ I('ext', 'ico sm ex') }}{% endif %}</a>{% endfor %}</nav>
-    <p class="dgrp" aria-hidden="true">Quản lý</p><nav class="dnav sm" aria-label="Quản lý">{% for key, t, ic, h in KHAC %}<a{% if h %} href="{{ h }}"{{ cur(sec == key) }}{% else %} class="off" aria-disabled="true"{% endif %} title="{{ t }}{% if not h %} (beta, chưa mở){% elif h.startswith('/admin/') %} (web cũ){% endif %}"><span class="bub plain">{{ I(ic, 'ico sm') }}</span>{{ t }}{% if not h %} <span class="beta">Beta</span>{% endif %}</a>{% endfor %}</nav></div>
+    <div class="dscroll"><nav class="dnav" aria-label="Bán hàng">{% for key, t, ic, h, n, bub in MAIN %}<a href="{{ h }}"{{ cur(sec == key) }} title="{{ t }}"><span class="bub {{ bub }}">{{ I(ic, 'ico sm') }}</span>{{ t }}{% if n %}<span class="n">{{ n }}</span>{% endif %}</a>{% endfor %}</nav>
+    <p class="dgrp" aria-hidden="true">Quản lý</p><nav class="dnav sm" aria-label="Quản lý">{% for key, t, ic, h in KHAC %}<a{% if h %} href="{{ h }}"{{ cur(sec == key) }}{% else %} class="off" aria-disabled="true"{% endif %} title="{{ t }}{% if not h %} (beta, chưa mở){% endif %}"><span class="bub plain">{{ I(ic, 'ico sm') }}</span>{{ t }}{% if not h %} <span class="beta">Beta</span>{% endif %}</a>{% endfor %}</nav></div>
   </aside>
   <main class="dmain"><div class="dtop">{{ find_b() }}{{ hk() }}</div>{% block bare_d %}<div class="{% block pgcls %}pg{% endblock %}">{% block body %}{% endblock %}</div>{% endblock %}{{ by() }}</main>
 </div>
 {% else %}
 <header class="top"><div class="top-in">
   <a class="logo" href="{{ P }}"><span class="logo-mark">{{ I('logo', 'ico sm') }}</span>{{ shop_name }}</a>
-  <nav class="tnav">{% for key, t, ic, h, n, bub in MAIN %}<a href="{{ h }}"{{ cur(sec == key) }}>{{ t }}{% if n %} <span class="n">{{ n }}</span>{% endif %}{% if key == 'dang-nhom' %} {{ I('ext', 'ico sm') }}{% endif %}</a>{% endfor %}<details class="tmore"><summary{% if in_khac %} class="on"{% endif %}>Khác {{ I('down', 'ico sm chev') }}</summary><div class="tmenu">{% for key, t, ic, h in KHAC %}<a{% if h %} href="{{ h }}"{{ cur(sec == key) }}{% else %} class="off" aria-disabled="true"{% endif %}{% if h.startswith('/admin/') %} class="cu" title="Mở ở web cũ"{% endif %}>{{ I(ic, 'ico sm') }}{{ t }}{% if not h %} <span class="beta">Beta</span>{% endif %}</a>{% endfor %}</div></details></nav>
+  <nav class="tnav">{% for key, t, ic, h, n, bub in MAIN %}<a href="{{ h }}"{{ cur(sec == key) }}>{{ t }}{% if n %} <span class="n">{{ n }}</span>{% endif %}</a>{% endfor %}<details class="tmore"><summary{% if in_khac %} class="on"{% endif %}>Khác {{ I('down', 'ico sm chev') }}</summary><div class="tmenu">{% for key, t, ic, h in KHAC %}<a{% if h %} href="{{ h }}"{{ cur(sec == key) }}{% else %} class="off" aria-disabled="true"{% endif %}>{{ I(ic, 'ico sm') }}{{ t }}{% if not h %} <span class="beta">Beta</span>{% endif %}</a>{% endfor %}</div></details></nav>
   {{ find_b() }}
   {{ hk() }}
 </div></header>

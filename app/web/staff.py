@@ -52,7 +52,7 @@ async def require_staff(
     if identity is None or identity.role != AdminRole.STAFF or identity.account_id is None:
         raise HTTPException(
             status_code=status.HTTP_303_SEE_OTHER,
-            headers={"Location": "/admin/login"},
+            headers={"Location": "/admin-moi/dang-nhap"},
         )
     account = await session.get(AdminAccount, identity.account_id)
     store = await session.get(Store, account.store_id) if account else None
@@ -68,7 +68,7 @@ async def require_staff(
     if identity.auth_version != account.auth_version:
         raise HTTPException(
             status_code=status.HTTP_303_SEE_OTHER,
-            headers={"Location": "/admin/login"},
+            headers={"Location": "/admin-moi/dang-nhap"},
         )
     if account.must_change_password and not request.url.path.startswith("/staff/account"):
         raise HTTPException(

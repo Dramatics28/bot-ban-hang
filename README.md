@@ -36,7 +36,7 @@ Thay `TEN_CPANEL` bằng tên tài khoản cPanel của bạn ở mọi chỗ.
    * * * * * cd ~/botapp/src && CPANEL_RUNNER=on flock -n ~/botapp/cron.lock ~/botapp/venv/bin/python -m app.worker.cpanel_cron >> ~/botapp/cron.log 2>&1
    ```
 
-7. Mở `https://ten-mien-cua-ban/admin`, đăng nhập bằng `ADMIN_USERNAME` và `ADMIN_PASSWORD`.
+7. Mở `https://ten-mien-cua-ban/admin-moi`, đăng nhập bằng `ADMIN_USERNAME` và `ADMIN_PASSWORD`.
 8. Vào mục Bot, mở bot có sẵn, dán token BotFather. Bot trả lời sau tối đa khoảng 10 phút
    (lượt chạy kế tiếp). Không cần bấm "Đăng ký webhook".
 
@@ -120,11 +120,33 @@ Nguồn có API kiểu khác thì cần viết thêm một client giống `Custo
 `app/services/supplier_api.py`, rồi khai báo ở `CLIENTS` (`app/services/supplier_orders.py`)
 và `PROVIDERS` (`app/web/suppliers.py`).
 
-## Sao lưu và cập nhật
+## Sao lưu
 
 Sao lưu file cơ sở dữ liệu trong `data` cùng với file `.env`. Mất `APP_SECRET` thì không đọc lại
-được token và kho hàng đã mã hoá. Bộ mã này dành cho bản cài mới; không chép đè lên một bản cũ
-đang chạy vì cấu trúc cơ sở dữ liệu được đánh số lại từ đầu.
+được token và kho hàng đã mã hoá.
+
+## Khi có bản mới
+
+**Nhận thông báo:** mở trang repo trên GitHub, bấm **Watch › Custom**, tích **Releases** rồi **Apply**.
+Có bản mới thì GitHub báo cho bạn. Các bản và nội dung thay đổi nằm ở mục Releases.
+
+**Cập nhật trên cPanel:**
+
+1. Sao lưu file cơ sở dữ liệu và `.env` như trên.
+2. Tải file zip ở bản mới nhất trong Releases, giải nén rồi chép đè mọi thứ bên trong vào
+   `~/botapp/src`. File zip không có `.env`
+   và `data` nên hai thứ này giữ nguyên. Cài bằng `git clone` thì chỉ cần `git pull` trong `src`.
+3. Chạy:
+
+   ```bash
+   cd ~/botapp/src && ../venv/bin/pip install -r requirements.txt && ../venv/bin/python -m alembic upgrade head
+   ```
+
+4. Bản mới có đổi `deploy/cpanel/app.cgi` thì chép lại file đó như lúc cài.
+
+**Trên VPS:** làm bước 1 đến 3 rồi khởi động lại hai lệnh chạy nền.
+
+Bản bot cũ có cơ sở dữ liệu không tạo từ bộ mã này thì không cập nhật kiểu này được, phải cài mới.
 
 ## Chạy test
 
