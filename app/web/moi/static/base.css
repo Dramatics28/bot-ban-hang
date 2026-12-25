@@ -1,0 +1,124 @@
+/* Thành phần dùng chung cho cả hai hướng — chỉ dùng biến trong tokens.css */
+*,*::before,*::after{box-sizing:border-box}
+html{background:var(--canvas);-webkit-text-size-adjust:100%}
+body{margin:0;font-family:var(--font);font-size:var(--fs-md);line-height:var(--lh-body);color:var(--ink);
+  background:var(--canvas);font-feature-settings:"tnum" 1;-webkit-font-smoothing:antialiased}
+a{color:inherit;text-decoration:none}
+button,input,select{font:inherit;color:inherit}
+h1,h2,h3,p{margin:0}
+::selection{background:var(--accent-soft);color:var(--ink)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+*{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
+.num{font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.muted{color:var(--muted)}
+.ico{width:20px;height:20px;flex:none;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.ico.sm{width:16px;height:16px}
+
+/* Nút */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:var(--sp-2);min-height:var(--control-h);
+  padding:0 var(--sp-4);border-radius:var(--r-sm);border:1px solid var(--edge);background:var(--surface);
+  font-weight:600;font-size:14px;cursor:pointer;white-space:nowrap;transition:background .15s,border-color .15s}
+.btn:hover{background:var(--surface-2);border-color:var(--ink-2)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.btn.primary:hover{filter:brightness(1.08)}
+/* nút khoá: nền nhạt + chữ muted (≥4.5:1 trên surface-2), không bóng, con trỏ cấm — mọi biến thể (primary, danger…) */
+.btn:disabled,.btn[aria-disabled=true],.btn.primary:disabled,.btn.primary[aria-disabled=true],.btn.danger:disabled,.btn.danger[aria-disabled=true]{background:var(--surface-2);border-color:var(--line-strong);color:var(--muted);box-shadow:none;filter:none;cursor:not-allowed}
+.btn.danger{color:var(--bad);border-color:var(--bad);background:var(--surface)}
+.btn.danger:hover{background:var(--bad-bg)}
+.btn.ghost{border-color:transparent;background:transparent}
+.btn.icon{width:var(--control-h);padding:0}
+
+/* Nhãn trạng thái */
+.pill{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px;border-radius:var(--r-pill);
+  font-size:var(--fs-xs);font-weight:600;white-space:nowrap}
+.pill::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.pill.ok{color:var(--ok);background:var(--ok-bg)} .pill.warn{color:var(--warn);background:var(--warn-bg)}
+.pill.bad{color:var(--bad);background:var(--bad-bg)} .pill.idle{color:var(--idle);background:var(--idle-bg)}
+
+/* Ô nhập */
+.input{display:flex;align-items:center;gap:var(--sp-2);height:var(--control-h);padding:0 var(--sp-3);
+  border:1px solid var(--edge);border-radius:var(--r-sm);background:var(--surface);min-width:0}
+.input input{border:0;outline:0;background:transparent;width:100%;min-width:0;font-size:14px}
+.input:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.input .ico{color:var(--muted)}
+
+/* Ô sổ xuống có tìm kiếm (combobox.js) */
+.cb{position:relative;min-width:0}
+.cb-btn{width:100%;height:var(--control-h);display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:0 var(--sp-3);border:1px solid var(--edge);border-radius:var(--r-sm);background:var(--surface);
+  text-align:left;font-size:14px;font-weight:500;cursor:pointer}
+.cb-btn:hover{border-color:var(--ink-2)}
+.cb-btn:focus,.cb.open .cb-btn{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft);outline:0}
+.cb-btn span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cb-btn svg{flex:none;width:16px;height:16px;color:var(--muted)}
+.cb-panel{position:fixed;z-index:1000;width:max-content;
+  background:var(--surface);border:1px solid var(--line);border-radius:var(--r-md);box-shadow:var(--shadow-pop);padding:var(--sp-2)}
+.cb-panel[hidden]{display:none}
+.cb-panel input{width:100%;height:36px;border:1px solid var(--edge);border-radius:var(--r-sm);padding:0 10px;font-size:14px;outline:0}
+.cb-panel input:focus{border-color:var(--accent)}
+.cb-list{max-height:300px;overflow-y:auto;margin-top:6px;display:grid;gap:2px}
+.cb-opt{padding:9px 10px;border-radius:6px;cursor:pointer;font-size:14px}
+.cb-opt.hl{background:var(--accent-soft)} .cb-opt.sel{font-weight:700}
+.cb-native{position:absolute;opacity:0;pointer-events:none;width:1px!important;height:1px!important;min-height:0!important} /* thắng .k-in width:100%: không thì trang tràn ngang trên điện thoại */
+.cb-panel:focus{outline:0} .cb-panel input[hidden]{display:none}
+.cb-grp{padding:10px 10px 4px;font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.02em}
+.cb-empty{padding:14px 10px;color:var(--muted);font-size:13px;text-align:center}
+
+/* Gập/mở */
+details>summary{list-style:none;cursor:pointer}
+details>summary::-webkit-details-marker{display:none}
+.chev{transition:transform .2s var(--ease-out)}
+details[open]>summary .chev{transform:rotate(180deg)}
+
+/* Thanh 5 mục dưới đáy (điện thoại) */
+.tabbar{display:none}
+@media (max-width:860px){
+  .tabbar{position:fixed;z-index:50;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(5,1fr);
+    padding:6px 4px calc(6px + env(safe-area-inset-bottom));background:var(--surface);border-top:1px solid var(--line)}
+  .tabbar a{display:flex;flex-direction:column;align-items:center;gap:2px;min-height:var(--tap);padding-top:4px;
+    font-size:12px;font-weight:600;color:var(--muted);position:relative}
+  .tabbar a[aria-current]{color:var(--ink)}
+  .tabbar .dot{position:absolute;top:0;left:calc(50% + 6px);min-width:18px;height:18px;padding:0 5px;border-radius:9px;
+    background:var(--bad);color:#fff;font-size:12px;line-height:18px;text-align:center}
+  body{padding-bottom:84px}
+}
+.m-only{display:none}
+@media (max-width:860px){.m-only{display:initial}.d-only{display:none!important}}
+
+/* Thanh chuyển bản + đổi màu (chỉ có trong mẫu) */
+.vbar{position:fixed;right:16px;bottom:16px;z-index:70;display:flex;align-items:center;gap:2px;padding:4px;border-radius:14px;
+  background:var(--surface);border:1px solid var(--edge);box-shadow:var(--shadow-pop);font-family:"Be Vietnam Pro",system-ui,sans-serif;font-size:13px}
+.vbar>a{width:32px;height:32px;display:grid;place-items:center;border-radius:10px;font-weight:700;color:var(--ink)}
+.vbar>a:hover{background:var(--surface-2)}
+.vbar>a[aria-current]{background:var(--accent);color:var(--accent-ink)}
+.vb-mau{display:flex;align-items:center;gap:6px;height:32px;padding:0 10px 0 8px;border:0;border-left:1px solid var(--line);border-radius:0 10px 10px 0;background:none;color:var(--ink);font:inherit;font-weight:700;cursor:pointer;margin-left:4px}
+.vb-mau span{width:16px;height:16px;border-radius:50%;background:conic-gradient(var(--accent) 0 50%,var(--canvas) 0);border:1px solid var(--edge)}
+.vb-menu{position:absolute;right:0;bottom:46px;width:200px;background:var(--surface);border:1px solid var(--edge);border-radius:12px;box-shadow:var(--shadow-pop);padding:6px;display:grid;gap:2px}
+.vb-menu[hidden]{display:none}
+.vb-menu button{display:flex;align-items:center;gap:10px;height:40px;padding:0 10px;border:0;border-radius:8px;background:none;color:var(--ink);font:inherit;font-weight:600;cursor:pointer;text-align:left}
+.vb-menu button:hover{background:var(--surface-2)}
+.vb-menu button[aria-pressed="true"]{background:var(--accent-soft)}
+.vb-menu i{width:22px;height:22px;border-radius:50%;border:1px solid var(--edge);flex:none}
+html.has-vbar .k-save{bottom:68px}
+/* điện thoại: thanh mẫu nằm đầu trang, không che nút */
+@media (max-width:860px){.vbar{position:relative;right:auto;bottom:auto;margin:8px auto;width:max-content}.vb-menu{right:auto;left:0;bottom:auto;top:42px}.vbar>a{width:30px;height:30px}html.has-vbar .k-save{bottom:96px}}
+/* Nhãn "Giao tay" thay nút Kho cho dịch vụ không có kho */
+.kho-tag{display:inline-flex;align-items:center;height:28px;padding:0 10px;border-radius:var(--r-pill);background:var(--idle-bg);color:var(--idle);font-size:12.5px;font-weight:700;white-space:nowrap;justify-self:end}
+.vb-gd{display:flex;align-items:center;height:40px;padding:0 10px;margin-top:4px;border-top:1px solid var(--line);color:var(--link);font-weight:700}
+/* Màn 2K/4K: phóng nhẹ cả trang để chữ không tí hon (27" 2560 → 1.15; 4K 3840 → 1.5) */
+@media (min-width:2400px){html{zoom:1.15}}
+@media (min-width:3200px){html{zoom:1.5}}
+/* Màn cảm ứng (iPad, điện thoại): nút bấm tối thiểu 44px */
+@media (pointer:coarse){
+  :root{--control-h:44px}
+  .btn,.k-tbl .btn,.ss-adv .btn,.cb-btn,.k-seg a,.ss-chip,.gd-pal{min-height:44px}
+  .k-seg a,.ss-chip{height:auto}
+  .sw{position:relative}.sw::before{content:"";position:absolute;inset:-9px -2px}
+}
+/* iPhone (Safari) tự phóng to và xô trang khi bấm vào ô chữ nhỏ hơn 16px: trên màn hẹp mọi ô nhập dùng 16px */
+@media (max-width:860px){input:not([type=checkbox]):not([type=radio]):not([type=range]),textarea,select,[contenteditable=true]{font-size:16px!important}}
+/* Trên điện thoại, lúc đang gõ: ẩn thanh tab dưới đáy và hạ thanh Lưu, để bàn phím iPhone không bị chúng che mất ô đang sửa */
+@media (max-width:860px){body:has(:is(input:not([type=checkbox]):not([type=radio]),textarea,select,[contenteditable=true]):focus) .tabbar{display:none}body:has(:is(input:not([type=checkbox]):not([type=radio]),textarea,[contenteditable=true]):focus) .k-save{bottom:8px}}
+/* Tác giả: By Asv (t.me/appstoreviet), cuối mỗi trang */
+.by{margin:28px 0 8px;text-align:center;font-size:12.5px;color:var(--muted)}.by a{color:inherit;font-weight:600}.by a:hover{color:var(--ink);text-decoration:underline}
+@media (max-width:860px){.by{margin-bottom:96px}}

@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="k-head"><div><h1>Nguồn API</h1><p>{{ cards|length }} nguồn{% if n_empty or n_low %} · {% if n_empty %}{{ n_empty }} đã hết tiền{% endif %}{% if n_empty and n_low %}, {% endif %}{% if n_low %}{{ n_low }} sắp hết{% endif %}{% endif %}</p></div>
+  <div class="acts"><a class="btn" href="{{ P }}/so-sanh-gia">So sánh giá</a><a class="btn" href="{{ P }}/don-hang?loc=api">Đơn lỗi: {{ n_errors }}</a><button class="btn primary" type="button" data-dlg="tn-src">{{ I('plus', 'ico sm') }}Thêm nguồn</button></div></div>
+<div class="k-note">{{ I('alert') }}<span>"Còn hàng" = sản phẩm đang bán mà nguồn còn hàng. Bấm thẻ để xem từng sản phẩm.</span></div>
+{% if cards %}<div class="k-cards">{% for x in cards %}{% set c = x.c %}<a class="k-src" href="{{ P }}/nguon-api/{{ c.id }}"><div class="t"><h3>{{ c.display_name }}</h3>{{ pill(x.pill[0], x.pill[1]) }}</div>
+  <div class="bal {{ x.bal.cls }} num">{{ c.balance_vnd|vnd if c.balance_vnd is not none else '—' }}<small{% if not x.bal.cls %} class="muted" style="color:var(--muted)"{% endif %}>{{ x.bal.note }}</small></div>
+  <div class="m"><div><span>Đã liên kết</span><b>{{ x.linked }}</b></div><div><span>Còn hàng</span><b>{{ x.instock }}</b></div><div><span>Đơn lỗi</span><b>{{ x.errors }}</b></div></div></a>{% endfor %}</div>
+{% else %}<section class="k-panel"><div class="k-empty">{{ I('plug') }}<b>Chưa kết nối nguồn nào</b><button class="btn primary" type="button" data-dlg="tn-src">Thêm nguồn</button></div></section>{% endif %}
+{% endblock %}
+{% block dialogs %}
+<dialog class="hp-dlg" id="tn-src" aria-labelledby="ts-h"><form class="hp-box" method="post" action="{{ P }}/nguon-api/them" id="ts-f" autocomplete="off"><input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="hp-dhd"><h2 id="ts-h">Thêm nguồn</h2><button type="button" class="hp-x" data-close aria-label="Đóng">{{ I('plus') }}</button></div>
+  <div class="hp-db">
+    <div class="k-field"><label for="ts-name">Tên nguồn</label><input class="k-in" id="ts-name" name="display_name" maxlength="255" required placeholder="Tên để bạn nhận ra, ví dụ tên shop nguồn"></div>
+    <input type="hidden" id="ts-kind" name="kind" value="{{ kinds[0][0] }}">
+    <div class="k-field"><label for="ts-url">Địa chỉ nguồn</label><input class="k-in" id="ts-url" name="base_url" type="url" required maxlength="255" placeholder="https://ten-mien-nguon/api/v1" inputmode="url"><span class="hint" id="ts-url-h">Bắt đầu bằng https://. Nguồn phải nói đúng giao thức API tùy chỉnh (xem README.md)</span></div>
+    <div class="k-field"><label for="ts-key">Khoá API</label><input class="k-in" id="ts-key" name="api_key" type="password" required maxlength="256" autocomplete="new-password"><span class="hint">Khoá được mã hoá, không hiện lại</span></div>
+    <p class="ts-res" id="ts-res" role="status" aria-live="polite" hidden></p>
+  </div>
+  <div class="hp-ft"><button type="button" class="btn" id="ts-test">Kiểm tra kết nối</button><button type="submit" class="btn primary" id="ts-save" disabled title="Kiểm tra kết nối trước">Lưu nguồn</button></div></form></dialog>
+{% endblock %}
+{% block scripts %}<script>(function(){var $=function(i){return document.getElementById(i)},f=$('ts-f'),res=$('ts-res'),save=$('ts-save'),test=$('ts-test');
+function show(ok,t){res.hidden=false;res.className='ts-res '+(ok?'ok':'bad');res.textContent=t}
+function reset(){save.disabled=true;res.hidden=true}
+['ts-kind','ts-url','ts-key'].forEach(function(i){$(i).addEventListener('input',reset);$(i).addEventListener('change',reset)});
+test.addEventListener('click',function(){if(!$('ts-url').value||!$('ts-key').value){show(false,'Nhập địa chỉ nguồn và dán khoá trước');return}
+  test.disabled=true;show(true,'Đang kiểm tra…');var d=new FormData(f);
+  fetch('{{ P }}/nguon-api/kiem-tra',{method:'POST',body:d,credentials:'same-origin'}).then(function(r){return r.json()}).then(function(j){show(j.ok,j.text);save.disabled=!j.ok}).catch(function(){show(false,'Không gửi được yêu cầu kiểm tra')}).finally(function(){test.disabled=false})});
+f.addEventListener('submit',function(e){if(save.disabled){e.preventDefault();show(false,'Bấm Kiểm tra kết nối trước')}})})()</script>{% endblock %}

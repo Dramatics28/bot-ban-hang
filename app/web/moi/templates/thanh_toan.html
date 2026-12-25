@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block pgcls %}pg pg-tab{% endblock %}
+{% macro hidden() %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endmacro %}
+{% block body %}
+<div class="k-head"><div><h1>Tài chính</h1><p>Tài khoản nhận tiền, chuyển khoản tự động qua Siêu Thị Code và thanh toán USDT</p></div><div class="acts"><button class="btn primary" type="button" data-dlg="tk-moi">{{ I('plus', 'ico sm') }}Thêm tài khoản</button></div></div>
+<nav class="k-tabs"><a href="{{ P }}/tai-chinh">Giao dịch ngân hàng{% if n_need %}<span class="n">{{ n_need }}</span>{% endif %}</a><a href="{{ P }}/tai-chinh/vi">Biến động ví</a><a href="{{ P }}/tai-chinh/thanh-toan" aria-current="page">Cấu hình thanh toán</a></nav>
+<p class="tt-st">{{ pill(setup[0], setup[1]) }}</p>
+
+<section class="k-panel"><div class="k-ph"><div><h2>Tài khoản nhận tiền</h2><p>{{ accounts|length }} tài khoản · tài khoản mới luôn ở trạng thái tắt cho tới khi gắn webhook</p></div></div>
+{% if accounts %}<table class="k-tbl few"><thead><tr><th>Tài khoản</th><th>Số tài khoản</th><th>Bot dùng</th><th>Trạng thái</th><th class="acts-td r"></th></tr></thead><tbody>
+{% for a in accounts %}<tr><td><b>{{ a.display_name }}</b><small>{{ providers.get(a.provider_code, a.provider_code) }}</small></td>
+<td class="tt-so" data-l="Số tài khoản">{% if a.wallet_address %}<span class="k-key">{{ a.wallet_address }}</span>{% else %}<b>{{ a.bank_name }} {{ a.account_number }}</b><small>{{ a.account_name }}</small>{% endif %}</td>
+<td data-l="Bot dùng">{{ n_bots.get(a.id, 0) }} bot</td>
+<td data-l="Trạng thái">{{ pill('ok', 'Đang nhận tiền') if a.is_enabled else pill('idle', 'Đang tắt') }}{% if a.last_error %}<small class="bad">{{ a.last_error }}</small>{% endif %}</td>
+<td class="acts-td r"><div class="acts"><a class="btn" href="{{ P }}/tai-chinh/thanh-toan/{{ a.id }}">Webhook</a>
+<form method="post" action="{{ P }}/tai-chinh/thanh-toan/{{ a.id }}/bat-tat">{{ hidden() }}{% if a.is_enabled %}<button class="btn danger" type="submit" data-xn="Tắt {{ a.display_name }}?" data-xn-b="Bot ngừng nhận chuyển khoản mới vào tài khoản này." data-xn-ok="Tắt">Tắt</button>{% else %}<button class="btn" type="submit">Bật</button>{% endif %}</form>
+{% if not a.is_enabled and a.id not in used %}<form method="post" action="{{ P }}/tai-chinh/thanh-toan/{{ a.id }}/xoa">{{ hidden() }}<button class="btn danger" type="submit" data-xn="Xoá {{ a.display_name }}?" data-xn-b="Tài khoản chưa có giao dịch nào. Xoá xong không khôi phục được." data-xn-ok="Xoá">Xoá</button></form>{% endif %}
+</div></td></tr>{% endfor %}</tbody></table>
+<div class="k-foot"><span>Đã có đơn hoặc giao dịch thì không xoá được, chỉ tắt. Gắn tài khoản cho từng bot ở Cài đặt › Bot của tôi.</span></div>
+{% else %}<div class="k-empty">{{ I('wallet') }}<b>Chưa có tài khoản nhận tiền</b><span>Bấm Thêm tài khoản để bắt đầu</span></div>{% endif %}
+</section>
+
+<section class="k-panel" id="xac-nhan"><div class="k-ph"><div><h2>Xác nhận chuyển khoản tự động</h2><p>Siêu Thị Code báo giao dịch về web qua URL webhook, bot tự giao đơn khi khớp mã</p></div></div>
+<form class="k-pb k-form" method="post" action="{{ P }}/tai-chinh/thanh-toan">{{ hidden() }}
+  <div class="nb-2">
+    <div class="k-field"><label for="tt-tk">Số tài khoản gắn với webhook</label><select id="tt-tk" name="payment_account_id">{% if not stc %}<option value="">Chưa có tài khoản Siêu Thị Code</option>{% endif %}{% for a in stc %}<option value="{{ a.id }}"{% if chosen and a.id == chosen.id %} selected{% endif %}>{{ a.display_name }} · {{ a.bank_name }} {{ a.account_number }}</option>{% endfor %}</select><span class="hint">Chọn đúng số này khi tạo webhook ở Siêu Thị Code</span></div>
+    <div class="k-field"><span class="lb">URL webhook của số đang chọn</span>{% if callback %}<pre class="k-key tt-url" id="tt-cb">{{ callback }}</pre><button class="btn sm" type="button" data-copy="tt-cb">Chép</button>{% else %}<span class="hint">Chưa có tên miền HTTPS công khai hoặc chưa có tài khoản</span>{% endif %}{% if stc|length > 1 %}<span class="hint">Mỗi số có URL riêng: bấm Webhook ở bảng trên để lấy URL của số khác</span>{% endif %}</div>
+  </div>
+  <div class="k-field"><label for="tt-sig">API Signature của Siêu Thị Code</label><input class="k-in" id="tt-sig" name="webhook_signature" type="password" maxlength="255" autocomplete="new-password" placeholder="{{ 'Đã lưu · để trống nếu giữ nguyên' if configured else 'Dán API Signature' }}"><span class="hint">{{ 'Đã có mã đang dùng. Chỉ nhập khi Siêu Thị Code đổi mã; mã cũ bị từ chối ngay sau khi lưu.' if configured else 'Cần mã này trước khi bật xác nhận tự động.' }}</span></div>
+  <label class="k-check"><input type="checkbox" name="is_enabled" value="true"{% if enabled %} checked{% endif %}><span><b>Bật xác nhận chuyển khoản tự động</b><small>Tắt thì bot không nhận chuyển khoản qua Siêu Thị Code</small></span></label>
+  <div class="nb-2">
+    <div class="k-field"><label for="tt-han">Thời gian thanh toán (phút)</label><input class="k-in" id="tt-han" name="payment_expiry_minutes" type="number" min="5" max="1440" required value="{{ configuration.payment_expiry_minutes if configuration and configuration.payment_expiry_minutes else 10 }}"><span class="hint">Quá thời gian này đơn tự huỷ</span></div>
+    <div class="k-field"><label for="tt-ma">Chữ đầu mã chuyển khoản</label><input class="k-in" id="tt-ma" name="payment_code_prefix" minlength="1" maxlength="8" pattern="[A-Za-z0-9]{1,8}" required value="{{ configuration.payment_code_prefix if configuration and configuration.payment_code_prefix else 'TT' }}"><span class="hint">Chỉ chữ và số, tối đa 8 ký tự</span></div>
+  </div>
+  <div class="k-field"><label for="tt-luu">Lưu ý thêm cho khách</label><textarea class="k-in" id="tt-luu" name="transfer_instructions" maxlength="1000" rows="3">{{ configuration.transfer_instructions if configuration else '' }}</textarea><span class="hint">Hiện dưới thông tin chuyển khoản trong bot</span></div>
+  <div><button class="btn primary" type="submit">Lưu cấu hình</button></div>
+</form></section>
+<section class="k-panel" id="usdt"><div class="k-ph"><div><h2>Thanh toán USDT (Binance)</h2><p>Khách trả USDT vào tài khoản Binance của bạn qua Binance Pay, BEP20 hoặc TRC20. Bot đọc lịch sử khoảng 30 giây một lần và tự khớp theo phần lẻ 4 số của từng đơn. Dùng cho mọi bot chính, cả mua hàng lẫn nạp ví</p></div></div>
+<form class="k-pb k-form" method="post" action="{{ P }}/tai-chinh/thanh-toan/usdt">{{ hidden() }}
+  <p class="tt-st">{% if usdt and usdt.is_enabled and usdt_ready %}{{ pill('ok', 'Đang nhận: ' ~ usdt_ready|join(', ')) }}{% elif usdt and usdt.is_enabled %}{{ pill('warn', 'Đã bật nhưng chưa có cách trả nào đủ thông tin') }}{% else %}{{ pill('idle', 'Đang tắt') }}{% endif %}{% if usdt and usdt.last_error %}<small class="bad">{{ usdt.last_error }}</small>{% endif %}</p>
+  <div class="nb-2">
+    <div class="k-field"><label for="u-rate">Tỷ giá: 1 USDT bằng bao nhiêu đồng</label><input data-tien class="k-in" id="u-rate" name="usdt_rate_vnd" type="number" min="1000" max="1000000" step="1" required inputmode="numeric" value="{{ usdt.usdt_rate_vnd if usdt and usdt.usdt_rate_vnd else '' }}" placeholder="Nhập tỷ giá bạn muốn dùng"><span class="hint">Số cố định. Mỗi đơn lưu tỷ giá lúc tạo, đổi tỷ giá không ảnh hưởng đơn đang chờ</span></div>
+    <div class="k-field"><label for="u-id">Binance ID (Pay ID)</label><input class="k-in" id="u-id" name="binance_id" maxlength="20" inputmode="numeric" pattern="[0-9]*" autocomplete="off" value="{{ usdt.account_number if usdt else '' }}"><span class="hint">App Binance › bấm ảnh đại diện › dòng Pay ID</span></div>
+  </div>
+  <div class="nb-2">
+    <div class="k-field"><label for="u-src">Nguồn đọc Binance Pay</label><select id="u-src" name="pay_source">{% for k, v in pay_sources.items() %}<option value="{{ k }}"{% if usdt_cfg.pay_source == k %} selected{% endif %}>{{ v }}</option>{% endfor %}</select><span class="hint">Siêu Thị Code cần token của họ; API Binance dùng key chỉ đọc bên dưới</span></div>
+    <div class="k-field"><label for="u-stc">Token Siêu Thị Code (Binance)</label><input class="k-in" id="u-stc" name="stc_token" type="password" maxlength="255" autocomplete="new-password" placeholder="{{ 'Đã lưu · để trống nếu giữ nguyên' if usdt_saved.stc_token else 'Dán token' }}"><span class="hint">Chỉ cần khi nguồn là Siêu Thị Code</span></div>
+  </div>
+  <label class="k-check"><input type="checkbox" name="bep20" value="true"{% if usdt_cfg.bep20 %} checked{% endif %}><span><b>Nhận USDT mạng BEP20 (BNB Smart Chain)</b><small>{{ usdt_cfg.bep20_address or 'Địa chỉ nạp tự lấy từ Binance khi lưu' }}</small></span></label>
+  <label class="k-check"><input type="checkbox" name="trc20" value="true"{% if usdt_cfg.trc20 %} checked{% endif %}><span><b>Nhận USDT mạng TRC20 (Tron)</b><small>{{ usdt_cfg.trc20_address or 'Địa chỉ nạp tự lấy từ Binance khi lưu' }}</small></span></label>
+  <div class="nb-2">
+    <div class="k-field"><label for="u-key">API Key Binance (chỉ đọc)</label><input class="k-in" id="u-key" name="api_key" type="password" maxlength="256" autocomplete="new-password" placeholder="{{ 'Đã lưu · để trống nếu giữ nguyên' if usdt_saved.api_key else 'Dán API Key' }}"></div>
+    <div class="k-field"><label for="u-sec">Secret Key Binance</label><input class="k-in" id="u-sec" name="api_secret" type="password" maxlength="256" autocomplete="new-password" placeholder="{{ 'Đã lưu · để trống nếu giữ nguyên' if usdt_saved.api_secret else 'Dán Secret Key' }}"></div>
+  </div>
+  <p class="hint">Cần cho BEP20, TRC20 hoặc khi nguồn Binance Pay là API Binance. Tạo key ở Binance › API Management: chỉ bật <b>Enable Reading</b>, tắt mọi quyền giao dịch, chuyển, rút; chọn giới hạn IP{% if egress %} và nhập IP máy chủ: <code>{{ egress }}</code>{% endif %}. Key có quyền khác hoặc không giới hạn IP sẽ bị từ chối.</p>
+  <label class="k-check"><input type="checkbox" name="is_enabled" value="true"{% if usdt and usdt.is_enabled %} checked{% endif %}><span><b>Bật thanh toán USDT</b><small>Bot hiện nút "Trả bằng USDT" khi mua hàng và khi nạp ví</small></span></label>
+  <div><button class="btn primary" type="submit">Lưu và kiểm tra kết nối</button></div>
+</form></section>
+{% endblock %}
+{% block dialogs %}
+<dialog class="hp-dlg" id="tk-moi" aria-labelledby="tk-moi-h"><form class="hp-box" method="post" action="{{ P }}/tai-chinh/thanh-toan/tai-khoan">{{ hidden() }}
+  <div class="hp-dhd"><h2 id="tk-moi-h">Thêm tài khoản nhận tiền</h2><button type="button" class="hp-x" data-close aria-label="Đóng">{{ I('plus') }}</button></div>
+  <div class="hp-db">
+    <div class="k-field"><label for="tk-ten">Tên để bạn dễ nhận biết</label><input class="k-in" id="tk-ten" name="display_name" maxlength="120" required placeholder="Ví dụ: ACB chính"></div>
+    <div class="k-field"><label for="tk-nh">Ngân hàng</label><select id="tk-nh" name="bank_name"><option value="">Chọn ngân hàng</option>{% for b in banks %}<option value="{{ b }}">{{ b }}</option>{% endfor %}</select></div>
+    <div class="nb-2"><div class="k-field"><label for="tk-so">Số tài khoản</label><input class="k-in" id="tk-so" name="account_number" maxlength="80" inputmode="numeric" autocomplete="off"></div>
+    <div class="k-field"><label for="tk-chu">Tên chủ tài khoản</label><input class="k-in" id="tk-chu" name="account_name" maxlength="120" autocomplete="off"><span class="hint">Tự đổi sang chữ in hoa</span></div></div>
+  </div>
+  <div class="hp-ft"><button type="button" class="btn" data-close>Huỷ</button><button type="submit" class="btn primary">Thêm tài khoản</button></div>
+</form></dialog>
+{% endblock %}

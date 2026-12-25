@@ -1,0 +1,9 @@
+Options +ExecCGI -Indexes
+AddHandler cgi-script .cgi
+
+RewriteEngine On
+# Mọi địa chỉ (trừ chính app.cgi) đều đưa vào app.cgi.
+RewriteCond %{REQUEST_URI} !^/app\.cgi
+# Chừa đường cho cPanel AutoSSL kiểm tra tên miền.
+RewriteCond %{REQUEST_URI} !^/\.well-known/
+RewriteRule ^ app.cgi [L]

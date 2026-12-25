@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block pgcls %}pg pg-form{% endblock %}
+{% block body %}
+<div class="k-head"><div><a class="k-back" href="{{ P }}/kho/{{ p.id }}">{{ I('right', 'ico sm') }}Kho · {{ p.name }}</a><h1>Sửa dòng kho</h1><p>Nhập {{ i.created_at|dt }} · {{ st[1]|lower }}</p></div></div>
+{% if editable %}<form class="k-form" method="post" action="{{ P }}/kho/dong/{{ i.id }}"><input type="hidden" name="csrf" value="{{ csrf }}">
+<section class="k-panel k-fsec"><div class="k-ph"><div><h2>Nội dung</h2></div></div><div class="k-pb">
+  <div class="k-field wide"><label for="f-pl">Nội dung giao cho khách</label><textarea class="k-in" id="f-pl" name="payload" rows="4" required autocomplete="off" spellcheck="false">{{ payload }}</textarea><span class="hint">Đúng như khách sẽ nhận khi mua</span></div>
+  <div class="k-field"><label for="f-cost">Giá nhập (đ)</label><input data-tien class="k-in money" id="f-cost" type="number" name="cost_vnd" min="0" value="{{ i.cost_vnd or 0 }}"></div>
+  <div class="k-field"><label for="f-st">Trạng thái</label><select id="f-st" name="item_status" aria-label="Trạng thái"><option value="AVAILABLE"{% if i.status.value == 'AVAILABLE' %} selected{% endif %}>Còn — bot bán được</option><option value="DISABLED"{% if i.status.value == 'DISABLED' %} selected{% endif %}>Khoá tạm — bot không bán</option></select></div>
+</div></section>
+<div class="k-save"><span>Có <b>thay đổi chưa lưu</b></span><div class="acts"><a class="btn" href="{{ P }}/kho/{{ p.id }}">Huỷ</a><button class="btn primary" type="submit">Lưu thay đổi</button></div></div>
+</form>
+{% else %}<section class="k-panel"><div class="k-empty">{{ I('alert') }}<b>Dòng này {{ st[1]|lower }}, không sửa được</b><a class="btn" href="{{ P }}/kho/{{ p.id }}">Về kho</a></div></section>{% endif %}
+{% endblock %}

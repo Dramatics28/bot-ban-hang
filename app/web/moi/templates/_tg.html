@@ -1,0 +1,4 @@
+{# Khung xem trước kiểu Telegram: tin + nút y như bot gửi (dựng bằng đúng hàm của bot) #}
+{% macro tg_preview(pv, cap) %}<div class="tg" id="tc-pv" aria-label="Xem trước trên Telegram" tabindex="-1"><p class="tg-cap">{{ cap }}</p>
+<div class="tg-chat"><p class="tg-name">{{ pv.name }}</p><div class="tg-msg">{{ pv.html }}</div></div>
+<div class="tg-kb">{% for row in pv.rows %}<div class="tg-row">{% for b in row %}<span class="tg-k s-{{ b.style }}">{% if b.emoji %}<img class="wimg sm" src="{{ P }}/anh/emoji/{{ b.emoji }}" alt="" loading="lazy">{% endif %}<span>{{ b.text }}</span></span>{% endfor %}</div>{% endfor %}</div></div>{% endmacro %}

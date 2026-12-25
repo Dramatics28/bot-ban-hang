@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% macro row(h, ic, t, sub='', cu=False, blank=False) %}<a href="{{ h }}"{% if cu %} class="cu"{% endif %}{% if blank %} target="_blank" rel="noopener"{% endif %}>{{ I(ic) }}<span>{{ t }}{% if sub %}<br><small>{{ sub }}</small>{% endif %}</span>{{ I('right', 'ico sm go') }}</a>{% endmacro %}
+{% block body %}
+<div class="k-head"><div><h1>Menu</h1><p>Các mục không có ở thanh dưới</p></div></div>
+<div class="k-menu">
+  <div><h2>Khác</h2><nav>
+    {{ row(P ~ '/khach-hang', 'users', 'Khách hàng', customers ~ ' khách') }}
+    {{ row(P ~ '/api', 'key', 'Quản lý API', 'Người dùng API · key · tài liệu') }}
+    <a class="off" aria-disabled="true">{{ I('ctv') }}<span>CTV <span class="beta">Beta</span><br><small>Đang thử, chưa mở</small></span></a>
+    {{ row(P ~ '/tai-chinh', 'wallet', 'Tài chính', 'Giao dịch ngân hàng · ví') }}
+    {{ row(P ~ '/thong-bao', 'bell', 'Thông báo', 'Nội bộ · gửi khách · cài đặt') }}
+    {{ row(P ~ '/bot', 'gear', 'Cài đặt', 'Bot · trang chủ chung · ngôn ngữ') }}
+    {{ row(P ~ '/giao-dien', 'sliders', 'Giao diện', 'Kiểu B/D, màu, bo góc, cỡ chữ') }}
+  </nav></div>
+  <div><h2>Tài khoản</h2><nav>
+    <form method="post" action="{{ P }}/dang-xuat" class="k-menu-f"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">{{ I('logout') }}<span>Đăng xuất<br><small>Chủ cửa hàng · toàn quyền</small></span>{{ I('right', 'ico sm go') }}</button></form>
+    {{ row('/admin-cu', 'home', 'Web cũ', 'Các trang chưa làm lại', True) }}
+  </nav></div>
+</div>
+{% endblock %}

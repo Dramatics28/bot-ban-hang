@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block pgcls %}pg{% endblock %}
+{% macro hidden() %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endmacro %}
+{% block body %}
+{% set back = P ~ '/don-hang/' ~ order.id %}
+<div class="k-head"><div><a class="k-back" href="{{ back }}">{{ I('right', 'ico sm') }}Đơn {{ order.order_code }}</a><h1>Hoàn tiền</h1><p>{{ item.product_name_snapshot if item else 'Đơn nhiều sản phẩm' }} · khách trả {{ (item.unit_price_vnd if item else order.total_vnd)|vnd }}</p></div></div>
+<div class="k-grid2"><div>
+{% if step == 'moi' or step == 'lap' %}
+<section class="k-panel"><div class="k-ph"><div><h2>Hoàn tiền cho khách</h2></div></div><div class="k-pb">
+<form class="k-form rf-form" method="post" enctype="multipart/form-data" action="{{ P }}/don-hang/{{ order.id }}/hoan-tien">{{ hidden() }}
+  {% if step == 'lap' %}<input type="hidden" name="claim_id" value="{{ claim.id }}"><div class="k-field wide"><span class="lb">Lý do</span><div class="k-in ro">{{ claim.reason }}</div></div>
+  {% else %}<div class="k-field wide"><label for="f-why">Lý do</label><input class="k-in" id="f-why" name="reason" minlength="5" maxlength="2000" required placeholder="Ví dụ: tài khoản lỗi, hết hàng để đổi"><span class="hint">Chỉ lưu trên web, khách không thấy</span></div>
+  {% if sold|length > 1 %}<div class="k-field wide"><label for="f-it">Tài khoản cần hoàn</label><select id="f-it" name="inventory_item_id" required aria-label="Tài khoản cần hoàn"><option value="">Chọn tài khoản</option>{% for s in sold %}<option value="{{ s.id }}">{{ s.text }}</option>{% endfor %}</select></div>{% endif %}{% endif %}
+  <div class="k-field wide"><label for="f-amt">Số tiền hoàn (đ)</label><input data-tien class="k-in money" id="f-amt" type="number" name="amount_vnd" min="1" max="{{ item.unit_price_vnd }}" value="{{ item.unit_price_vnd }}" required inputmode="numeric"><span class="hint">Tối đa {{ item.unit_price_vnd|vnd }}</span></div>
+  <fieldset class="k-field wide rf-cach"><legend class="lb">Hoàn vào đâu</legend>
+    <label class="k-check"><input type="radio" name="cach" value="vi" checked><span><b>Số dư trong bot</b><small>Cộng ngay vào số dư của khách, bot nhắn khách. Xong luôn.</small></span></label>
+    <label class="k-check"><input type="radio" name="cach" value="qr"><span><b>Chuyển khoản ngân hàng</b><small>Tải ảnh QR khách gửi, quét để chuyển, rồi bấm Đã chuyển khoản.</small></span></label>
+  </fieldset>
+  <div class="k-field wide" id="rf-qr" hidden><span class="lb">Ảnh QR ngân hàng của khách</span><label class="k-up">{{ I('plus', 'ico sm') }}<span id="rf-qr-t">Chọn ảnh QR</span><input type="file" name="qr" accept="image/*" aria-label="Chọn ảnh QR ngân hàng của khách"></label><img id="rf-qr-v" class="rf-qr" alt="" hidden></div>
+  <div class="wide"><button class="btn primary" id="rf-go" type="submit" data-xn="Hoàn {{ item.unit_price_vnd|vnd }} vào số dư bot?" data-xn-b="" data-xn-ok="Hoàn tiền">Hoàn vào số dư bot</button></div>
+</form>
+<script>(function(){var f=document.querySelector('.rf-form'),q=document.getElementById('rf-qr'),fi=q.querySelector('input'),go=document.getElementById('rf-go'),amt=document.getElementById('f-amt'),v=document.getElementById('rf-qr-v'),t=document.getElementById('rf-qr-t');
+function money(n){return (+n||0).toLocaleString('vi-VN')+'đ'}
+function up(){var qr=f.cach.value==='qr';q.hidden=!qr;fi.required=qr;
+  if(qr){go.removeAttribute('data-xn');go.textContent='Lưu QR, chuyển khoản sau'}
+  else{go.setAttribute('data-xn','Hoàn '+money(amt.value)+' vào số dư bot?');go.dataset.xnB='Cộng ngay <b>'+money(amt.value)+'</b> vào số dư của khách trong bot và nhắn khách. Không đổi lại được.';go.textContent='Hoàn vào số dư bot'}}
+f.addEventListener('change',up);amt.addEventListener('input',up);
+fi.addEventListener('change',function(){var x=fi.files&&fi.files[0];if(!x){v.hidden=true;t.textContent='Chọn ảnh QR';return}t.textContent='Đổi ảnh khác';v.src=URL.createObjectURL(x);v.hidden=false});up()})();</script>
+</div></section>
+{% elif step == 'cho' %}
+<section class="k-panel"><div class="k-ph"><div><h2>Chuyển khoản cho khách</h2><p>Chuyển xong bấm nút bên dưới: bot nhắn khách đã hoàn tiền.</p></div></div><div class="k-pb">
+  <dl class="k-kv"><dt>Số tiền</dt><dd><b class="num">{{ refund.amount_vnd|vnd }}</b></dd>{% if bank %}<dt>Ngân hàng</dt><dd>{{ bank.bank }}</dd><dt>Số tài khoản</dt><dd><span class="rf-acc"><span class="k-key" id="stk">{{ bank.account }}</span><button class="btn sm" type="button" data-copy="stk">Chép</button></span></dd><dt>Chủ tài khoản</dt><dd>{{ bank.holder }}</dd>{% endif %}</dl>
+  {% if has_qr %}<a href="{{ P }}/don-hang/{{ order.id }}/hoan-tien/{{ claim.id }}/qr" target="_blank" rel="noopener"><img class="rf-qr" src="{{ P }}/don-hang/{{ order.id }}/hoan-tien/{{ claim.id }}/qr" alt="QR ngân hàng khách gửi"></a>{% endif %}
+  <form class="k-form" method="post" action="{{ P }}/don-hang/{{ order.id }}/hoan-tien/{{ claim.id }}/da-chuyen">{{ hidden() }}
+    <div class="k-field wide"><label for="f-ref">Mã giao dịch <small class="muted">(không bắt buộc)</small></label><input class="k-in" id="f-ref" name="transfer_reference" maxlength="120" autocomplete="off"></div>
+    <div class="wide"><button class="btn primary" type="submit" data-xn="Đã chuyển {{ refund.amount_vnd|vnd }} cho khách?" data-xn-b="Bot sẽ nhắn khách đã hoàn <b>{{ refund.amount_vnd|vnd }}</b> qua ngân hàng. Không đổi lại được." data-xn-ok="Đã chuyển khoản">Đã chuyển khoản</button></div>
+  </form></div></section>
+{% elif step == 'xong' %}
+<section class="k-panel"><div class="k-ph"><div><h2>Đã hoàn tiền</h2></div>{{ pill('ok', 'Xong') }}</div><div class="k-pb"><dl class="k-kv"><dt>Số tiền</dt><dd><b class="num">{{ refund.amount_vnd|vnd }}</b></dd><dt>Hoàn vào</dt><dd>{% if to_wallet %}Số dư trong bot{% elif refund.bank_account_last4 == 'QR' %}Ngân hàng (QR){% else %}Ngân hàng · tài khoản đuôi {{ refund.bank_account_last4 }}{% endif %}</dd>{% if not to_wallet and refund.transfer_reference and refund.transfer_reference != 'Chuyển khoản' %}<dt>Mã giao dịch</dt><dd><span class="k-key">{{ refund.transfer_reference }}</span></dd>{% endif %}<dt>Lúc</dt><dd>{{ refund.transferred_at|dt }}</dd><dt>Lý do</dt><dd>{{ claim.reason }}</dd></dl></div></section>
+{% elif step == 'khac' %}
+<section class="k-panel"><div class="k-empty">{{ I('alert') }}<b>Đơn đang có phiếu bảo hành khác chưa xong</b><span class="muted">Phiếu đang đổi tài khoản hoặc chờ khách bổ sung. Xử lý xong phiếu đó trước.</span><a class="btn" href="{{ P }}/bao-hanh/{{ claim.id }}">Mở phiếu bảo hành</a></div></section>
+{% else %}
+<section class="k-panel"><div class="k-empty">{{ I('alert') }}<b>Đơn này không hoàn tiền qua bảo hành được</b><span class="muted">Chỉ đơn đã giao, một sản phẩm, có thời hạn bảo hành mới hoàn tiền ở đây.</span><a class="btn" href="{{ back }}">Về đơn</a></div></section>
+{% endif %}
+</div><div>
+<section class="k-panel"><div class="k-ph"><div><h2>Đơn</h2></div></div><div class="k-pb"><dl class="k-kv">
+  <dt>Mã đơn</dt><dd><a class="id" href="{{ back }}">{{ order.order_code }}</a></dd>
+  {% if item %}<dt>Sản phẩm</dt><dd><span class="ord-p">{% if product %}{{ webimg(product, 'sp', 'sm', cat=category) }}{% endif %}{{ item.product_name_snapshot }}</span></dd>{% endif %}
+  <dt>Khách</dt><dd>{{ u.first_name or u.telegram_username or u.telegram_user_id }}{% if u.telegram_username %} · @{{ u.telegram_username }}{% endif %}</dd>
+  <dt>Đã trả</dt><dd><b class="num">{{ order.total_vnd|vnd }}</b></dd>
+  {% if item %}<dt>Bảo hành</dt><dd>{{ item.warranty_days_snapshot }} ngày{% if order.delivered_at %} từ {{ order.delivered_at|dt('%d/%m/%Y') }}{% endif %}</dd>{% endif %}
+</dl></div></section></div></div>
+{% endblock %}

@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block pgcls %}pg pg-form{% endblock %}
+{% block body %}
+<div class="k-head"><div><a class="k-back" href="{{ P }}/tai-chinh/thanh-toan">{{ I('right', 'ico sm') }}Cấu hình thanh toán</a><h1>{{ a.display_name }}</h1><p>{{ provider }} · {{ a.bank_name or 'Ví USDT' }} {{ a.account_number or a.wallet_address }}</p></div></div>
+{% if error %}<div class="k-note bad" role="alert">{{ I('alert', 'ico sm') }}<span>{{ error }}</span></div>{% endif %}
+<section class="k-panel"><div class="k-ph"><div><h2>Webhook</h2><p>Siêu Thị Code gửi giao dịch của đúng số tài khoản này về URL dưới đây</p></div></div>
+<div class="k-pb">{% if is_stc and callback %}<pre class="k-key tt-url" id="tk-cb">{{ callback }}</pre><button class="btn sm" type="button" data-copy="tk-cb">Chép URL</button><p class="hint" style="margin-top:8px">Dán URL này vào webhook của đúng số {{ a.account_number }} ở Siêu Thị Code.</p>
+{% elif is_stc %}<p>Chưa có tên miền HTTPS công khai. Đường nhận là <code>/webhooks/sieuthicode/{{ a.id }}</code>; thêm tên miền HTTPS vào cấu hình máy chủ rồi cập nhật URL ở Siêu Thị Code.</p>
+{% else %}<p>Kênh này chưa hỗ trợ webhook tự động.</p>{% endif %}</div></section>
+{% if is_stc %}<section class="k-panel"><div class="k-ph"><div><h2>API Signature</h2><p>Mã xác thực thông báo từ Siêu Thị Code, cũng dùng khi gọi API giao dịch</p></div></div>
+<div class="k-pb">{% if revealed %}<pre class="k-key tt-url" id="tk-sig">{{ revealed }}</pre><button class="btn sm" type="button" data-copy="tk-sig">Chép</button><p class="hint" style="margin-top:8px">Chỉ hiện trong lần xem này. Không gửi mã này cho ai.</p>
+{% elif signature_saved %}<form class="k-form" method="post" action="{{ P }}/tai-chinh/thanh-toan/{{ a.id }}/hien-api"><input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="k-field"><label for="tk-mk">Mật khẩu chủ cửa hàng</label><input class="k-in" id="tk-mk" name="password" type="password" maxlength="255" required autocomplete="current-password"><span class="hint">Nhập lại mật khẩu đăng nhập để xem mã đang lưu</span></div>
+  <div><button class="btn" type="submit">Hiện API Signature</button></div></form>
+{% else %}<p>Chưa có API Signature. Dán mã ở <a href="{{ P }}/tai-chinh/thanh-toan#xac-nhan">Cấu hình thanh toán</a>.</p>{% endif %}
+<p class="hint" style="margin-top:12px">Siêu Thị Code đổi mã thì nhập mã mới ở <a href="{{ P }}/tai-chinh/thanh-toan#xac-nhan">Cấu hình thanh toán</a> rồi lưu; web nhận mã mới ngay.</p></div></section>{% endif %}
+{% endblock %}

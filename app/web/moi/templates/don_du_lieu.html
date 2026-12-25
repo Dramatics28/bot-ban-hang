@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block pgcls %}pg pg-tab{% endblock %}
+{% block body %}
+<div class="k-head"><div><h1>Cài đặt</h1><p>Chỉ xoá dữ liệu vận hành cũ · không đụng đơn đã trả tiền, giao dịch ngân hàng, ví, khách hàng hay kho đã bán</p></div></div>
+{% set tab = 'don' %}{% include "_cai_dat_tabs.html" %}
+<div class="k-grid2"><div>
+<form class="k-panel" method="post" action="{{ P }}/don-du-lieu"><input type="hidden" name="csrf" value="{{ csrf }}">
+<div class="k-ph"><div><h2>Dọn dữ liệu đủ điều kiện</h2><p>Mỗi lần dọn tối đa 5.000 đơn để máy chủ không bị nghẽn</p></div></div>
+<dl class="k-kv"><dt>Đơn huỷ / hết hạn trên 30 ngày</dt><dd class="num">{{ old_orders }}</dd>{% if not production %}<dt>Đơn thử có thể dọn ngay</dt><dd class="num">{{ test_orders }}</dd>{% endif %}<dt>Thông báo đã đọc trên 90 ngày</dt><dd class="num">{{ notices }}</dd><dt>Dữ liệu tài chính bị xoá</dt><dd class="num">0</dd></dl>
+<div class="k-pb k-form">
+  <div class="k-field"><label for="dd-mk">Mật khẩu chủ cửa hàng</label><input class="k-in" id="dd-mk" name="password" type="password" autocomplete="current-password" required maxlength="255"></div>
+  <div class="k-field"><label for="dd-xn">Gõ đúng <b>XÓA DỮ LIỆU</b></label><input class="k-in" id="dd-xn" name="confirmation" maxlength="20" required autocomplete="off"></div>
+  {% if not production %}<label class="k-check"><input type="checkbox" name="include_recent" value="true"><span><b>Dọn cả đơn thử huỷ / hết hạn gần đây</b><small class="muted">Chỉ có ở máy thử, không có trên máy chủ thật</small></span></label>{% endif %}
+</div>
+<div class="k-foot"><span>Việc dọn được ghi vào nhật ký</span><button class="btn danger" type="submit"{% if test_orders + notices == 0 %} disabled{% endif %}>Dọn dữ liệu</button></div>
+</form>
+</div><div>
+<section class="k-panel"><div class="k-ph"><div><h2>Luôn được giữ</h2></div></div><div class="k-pb"><p>Đơn đã trả tiền, giao dịch ngân hàng, biến động ví, thông tin giao hàng và tài khoản khách không xoá được ở đây.</p><p class="muted" style="margin-top:10px">Trước khi dọn trên máy chủ thật nên có bản sao lưu dữ liệu gần nhất.</p></div></section>
+</div></div>
+{% endblock %}

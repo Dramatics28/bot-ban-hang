@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block pgcls %}pg pg-tab{% endblock %}
+{% block body %}
+<div class="k-head"><div><h1>Sản phẩm</h1><p>{{ n_left }} hàng trong kho</p></div>{% if tab == 'con' and items %}<div class="acts"><button class="btn primary" type="button" data-dlg="nh">{{ I('plus', 'ico sm') }}Nhập hàng</button></div>{% endif %}</div>
+<nav class="k-tabs"><a href="{{ P }}/san-pham">Sản phẩm</a><a href="{{ P }}/kho" aria-current="page">Kho<span class="n">{{ n_left }}</span></a></nav>
+{% set seg %}<nav class="k-seg"><a href="{{ P }}/kho"{% if tab == 'con' %} aria-current="page"{% endif %}>Còn hàng <small>{{ n_left }}</small></a><a href="{{ P }}/kho/da-ban"{% if tab == 'ban' %} aria-current="page"{% endif %}>Đã bán</a></nav>{% endset %}
+{% if tab == 'con' %}<div class="k-tool">{{ seg }}
+  <label class="input">{{ I('search', 'ico sm') }}<input placeholder="Tìm sản phẩm" aria-label="Lọc bảng" data-loc="kt"></label></div>
+{% else %}{% set filtered = q or bh or n_filters %}<form class="k-tool" id="ban-f" method="get" action="{{ P }}/kho/da-ban" role="search">{{ seg }}
+  <label class="input">{{ I('search', 'ico sm') }}<input name="q" value="{{ q }}" placeholder="Tài khoản, mã đơn, khách" aria-label="Tìm hàng đã bán"></label>
+  <select name="bh" aria-label="Lọc bảo hành" onchange="this.form.submit()"><option value="">Mọi bảo hành</option>{% for key, (tone, label) in WARRANTY.items() %}<option value="{{ key }}"{% if bh == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+  <button class="btn" type="button" data-dlg="loc">{{ I('sliders', 'ico sm') }}Lọc thêm{% if n_filters %} · {{ n_filters }}{% endif %}</button>
+</form>{% endif %}
+{% if tab == 'con' %}
+<section class="k-panel"><div class="k-ph"><div><h2>Sản phẩm có kho riêng</h2><p>Tồn ở đây là hàng trong kho của shop. Hàng bên Nguồn API xem ở trang Nguồn API</p></div></div>
+{% if items %}<table class="k-tbl few{{ ' rc' if items|length <= 5 }}" id="kt"><thead><tr><th>Sản phẩm</th><th>Nguồn</th><th class="r">Tồn</th><th class="r">Đã bán</th><th class="acts-td r"></th></tr></thead><tbody>
+{% for x in items %}{% set p = x.p %}<tr><td><span class="ord-p">{{ webimg(p, 'sp', 'sm', cat=x.c) }}<span><a href="{{ P }}/san-pham/{{ p.id }}"><b>{{ p.name }}</b></a><small>{{ x.c.name }}{% if p.status.value != 'ACTIVE' %} · {{ 'nháp' if p.status.value == 'DRAFT' else 'tạm ẩn' }}{% endif %}</small></span></span></td>
+<td data-l="Nguồn">{{ 'Tự mua từ nguồn API' if x.api else 'Kho hàng' }}</td>
+<td class="r" data-l="Tồn">{% if x.left %}<b class="num">{{ x.left }}</b>{% else %}<b class="num" style="color:var(--bad)">0 · hết</b>{% endif %}</td>
+<td class="r" data-l="Đã bán"><span class="num">{{ x.sold }}</span></td>
+<td class="acts-td r"><div class="acts"><a class="btn" href="{{ P }}/kho/{{ p.id }}">Mở kho</a></div></td></tr>
+{% endfor %}</tbody></table>
+{% else %}<div class="k-empty">{{ I('box') }}<b>Chưa có sản phẩm giao tự động từ kho</b><a class="btn" href="{{ P }}/san-pham-moi">Thêm sản phẩm</a></div>{% endif %}
+</section>
+{% else %}
+<section class="k-panel"><div class="k-ph"><div><h2>Hàng đã giao cho khách</h2><p>Tìm được cả theo nội dung tài khoản; xem nội dung trong đơn · {{ total }} dòng{{ ' khớp bộ lọc' if filtered }}</p></div>{% if filtered %}<a class="btn sm" href="{{ P }}/kho/da-ban">Bỏ lọc</a>{% endif %}</div>
+{% if sold %}<table class="k-tbl few{{ ' rc' if sold|length <= 5 }}"><thead><tr><th>Sản phẩm</th><th>Đơn</th><th>Khách</th><th>Bảo hành</th></tr></thead><tbody>
+{% for x in sold %}<tr><td><span class="ord-p">{{ webimg(x.p, 'sp', 'sm', cat=x.c) }}<span><b>{{ x.p.name }}</b><small>{{ x.c.name }} · {{ x.at|dt if x.at else 'chưa rõ ngày giao' }}</small></span></span></td>
+<td data-l="Đơn">{% if x.o %}<a class="id" href="{{ P }}/don-hang/{{ x.o.id }}">{{ x.o.order_code }}</a>{% if x.bot %}<small>{{ x.bot.display_name }}</small>{% endif %}{% else %}—{% endif %}</td>
+<td data-l="Khách">{% if x.u %}<a href="{{ P }}/khach-hang/{{ x.u.id }}"><b>{{ x.u.first_name or x.u.telegram_username or x.u.telegram_user_id }}</b></a>{% if x.u.telegram_username %}<small>@{{ x.u.telegram_username }}</small>{% endif %}{% else %}—{% endif %}</td>
+<td data-l="Bảo hành">{{ pill(x.bh[0], x.bh[1]) }}{% if x.end %}<small>đến {{ x.end|dt('%d/%m/%Y') }}</small>{% endif %}</td></tr>
+{% endfor %}</tbody></table>
+<div class="k-foot"><span>Hiển thị {{ sold|length }} / {{ total }} dòng</span>{% if more %}<a class="btn" href="{{ P }}/kho/da-ban?{{ more }}">Xem thêm</a>{% endif %}</div>
+{% else %}<div class="k-empty">{{ I('box') }}<b>{{ 'Không có hàng đã bán khớp bộ lọc' if filtered else 'Chưa bán hàng nào' }}</b></div>{% endif %}
+</section>
+{% endif %}
+{% endblock %}
+{% block dialogs %}{% if tab == 'con' and items %}
+<dialog class="hp-dlg" id="nh" aria-labelledby="nh-h"><div class="hp-box">
+  <div class="hp-dhd"><h2 id="nh-h">Nhập hàng</h2><button type="button" class="hp-x" data-close aria-label="Đóng">{{ I('plus') }}</button></div>
+  <div class="hp-db"><div class="k-field"><label for="nh-p">Sản phẩm cần nhập hàng</label><select id="nh-p" aria-label="Sản phẩm cần nhập hàng" onchange="if(this.value)location.href='{{ P }}/kho/'+this.value+'#nhap'"><option value="">Chọn sản phẩm</option>{% for x in items %}<option value="{{ x.p.id }}" data-img="{{ thumb_url(x.p, 'sp', x.c) }}">{{ x.p.name }} · còn {{ x.left }}</option>{% endfor %}</select><span class="hint">Mở kho của sản phẩm đó để dán hàng</span></div></div>
+</div></dialog>
+{% elif tab == 'ban' %}
+<dialog class="hp-dlg" id="loc" aria-labelledby="loc-h"><div class="hp-box">
+  <div class="hp-dhd"><h2 id="loc-h">Lọc hàng đã bán</h2><button type="button" class="hp-x" data-close aria-label="Đóng">{{ I('plus') }}</button></div>
+  <div class="hp-db">
+    <div class="k-field"><label for="loc-sp">Sản phẩm</label><select id="loc-sp" name="sp" form="ban-f"><option value="">Tất cả sản phẩm</option>{% for p in products %}<option value="{{ p.id }}"{% if f.sp == p.id %} selected{% endif %}>{{ p.name }}</option>{% endfor %}</select></div>
+    <div class="k-field"><label for="loc-dm">Danh mục</label><select id="loc-dm" name="dm" form="ban-f"><option value="">Tất cả danh mục</option>{% for c in categories %}<option value="{{ c.id }}"{% if f.dm == c.id %} selected{% endif %}>{{ c.name }}</option>{% endfor %}</select></div>
+    <div class="k-field"><label for="loc-bot">Bot bán</label><select id="loc-bot" name="bot" form="ban-f"><option value="">Mọi bot</option>{% for b in bot_list %}<option value="{{ b.id }}"{% if f.bot == b.id %} selected{% endif %}>{{ b.display_name }}</option>{% endfor %}</select></div>
+    <div class="nb-2"><div class="k-field"><label for="loc-tu">Giao từ ngày</label><input class="k-in" id="loc-tu" type="date" name="tu" form="ban-f" value="{{ f.tu or '' }}"></div>
+    <div class="k-field"><label for="loc-den">Đến ngày</label><input class="k-in" id="loc-den" type="date" name="den" form="ban-f" value="{{ f.den or '' }}"></div></div>
+  </div>
+  <div class="hp-ft"><a class="btn" href="{{ P }}/kho/da-ban">Bỏ lọc</a><button type="submit" form="ban-f" class="btn primary">Xem kết quả</button></div>
+</div></dialog>
+{% endif %}
+<script>(function(){var i=document.querySelector('[data-loc]'),t=i&&document.getElementById(i.dataset.loc);if(!t)return;i.addEventListener('input',function(){var v=i.value.trim().toLowerCase();t.querySelectorAll('tbody tr').forEach(function(r){r.hidden=v&&r.textContent.toLowerCase().indexOf(v)<0})})})()</script>
+{% endblock %}

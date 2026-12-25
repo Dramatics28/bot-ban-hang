@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block pgcls %}pg pg-tab{% if tab == 'ket-noi' %} pg-fbody{% endif %}{% endblock %}
+{% macro hidden() %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endmacro %}
+{% block body %}
+<div class="k-head"><div><a class="k-back" href="{{ P }}/nguon-api">{{ I('right', 'ico sm') }}Nguồn API</a><h1>{{ c.display_name }}</h1><p>Số dư <b class="num">{{ c.balance_vnd|vnd if c.balance_vnd is not none else '—' }}</b> · {{ state_label|lower }}{% if c.balance_checked_at %} · đồng bộ lúc {{ c.balance_checked_at|dt }}{% endif %}</p></div>
+  <div class="acts"><form method="post" action="{{ base }}/dong-bo" class="inl">{{ hidden() }}<button class="btn" type="submit">Đồng bộ</button></form></div></div>
+<nav class="k-tabs"><a href="{{ base }}"{% if tab == 'lien-ket' %} aria-current="page"{% endif %}>Đã liên kết<span class="n">{{ n_linked }}</span></a><a href="{{ base }}/hang"{% if tab == 'hang' %} aria-current="page"{% endif %}>Hàng của nguồn</a><a href="{{ base }}/don"{% if tab == 'don' %} aria-current="page"{% endif %}>Đơn đã mua<span class="n">{{ n_orders }}</span></a><a href="{{ base }}/ket-noi"{% if tab == 'ket-noi' %} aria-current="page"{% endif %}>Kết nối</a></nav>
+
+{% if tab == 'lien-ket' %}
+<section class="k-panel"><div class="k-ph"><div><h2>Sản phẩm của shop đang lấy hàng từ nguồn này</h2><p>{{ linked|length }} sản phẩm{% if c.balance_checked_at %} · số liệu lúc {{ c.balance_checked_at|dt }}{% endif %}</p></div></div>
+{% if linked %}<table class="k-tbl{{ ' rc' if linked|length <= 5 }}"><thead><tr><th>Sản phẩm</th><th class="r">Tồn nguồn</th><th class="r">Giá nhập</th><th class="r">Giá bán</th><th class="r">Lãi</th><th class="hide-m">Đồng bộ</th><th>Tự mua</th><th class="acts-td r"></th></tr></thead><tbody>
+{% for x in linked %}{% set m = x.m %}{% set p = x.p %}<tr id="sp-{{ p.id }}"><td><span class="ord-p">{{ webimg(p, 'sp', 'sm', cat=x.c) }}<span><a href="{{ P }}/san-pham/{{ p.id }}"><b>{{ p.name }}</b></a><small>Bên nguồn: {{ m.external_name }}{% if x.n_src > 1 %} · có {{ x.n_src }} nguồn, {{ 'đang dùng nguồn này' if x.using else 'đang dùng nguồn khác' }}{% endif %}</small></span></span>{% if p.status.value == 'HIDDEN' %} {{ pill('warn', 'Tạm ẩn') }}{% elif p.status.value == 'DRAFT' %} {{ pill('idle', 'Nháp') }}{% elif p.status.value == 'ARCHIVED' %} {{ pill('idle', 'Đã xoá') }}{% endif %}</td>
+<td class="r" data-l="Tồn nguồn">{% if m.supplier_stock > 0 %}<b class="num">{{ m.supplier_stock }}</b>{% else %}<b class="num" style="color:var(--bad)">0 · hết</b>{% endif %}</td>
+<td class="r" data-l="Giá nhập"><span class="num">{{ m.supplier_price_vnd|vnd }}</span></td>
+<td class="r" data-l="Giá bán"><b class="num">{{ p.price_vnd|vnd }}</b></td>
+<td class="r" data-l="Lãi"><b class="num" style="color:var(--{{ 'ok' if x.lai > 0 else 'bad' }})">{{ '+' if x.lai > 0 }}{{ x.lai|vnd }}</b></td>
+<td class="hide-m" data-l="Đồng bộ"><span class="num">{{ m.checked_at|dt('%d/%m %H:%M') }}</span></td>
+<td data-l="Tự mua">{% if x.manual %}<span class="muted">Giao tay · theo giá nguồn</span>{% else %}<form method="post" action="{{ base }}/tu-mua/{{ m.id }}" class="inl">{{ hidden() }}<button type="submit" class="k-sw" role="switch" aria-checked="{{ 'true' if m.is_enabled else 'false' }}" aria-label="Tự mua: {{ p.name }}"></button></form>{% endif %}</td>
+<td class="acts-td r"><div class="acts">{% if can_relink %}<button class="btn" type="button" data-dl="{{ m.id }}" data-dl-name="{{ p.name }}" data-dl-cur="{{ m.external_name }}">Đổi liên kết</button>{% endif %}<form method="post" action="{{ base }}/huy-lien-ket/{{ m.id }}" class="inl">{{ hidden() }}<button class="btn danger" type="submit" data-xn="Huỷ liên kết {{ p.name }}?" data-xn-b="<b>{{ p.name }}</b> thôi lấy hàng từ <b>{{ c.display_name }}</b>; tự mua tắt theo. Sản phẩm vẫn giữ. Muốn lấy lại phải liên kết lại." data-xn-ok="Huỷ liên kết">Huỷ liên kết</button></form></div></td></tr>
+{% endfor %}</tbody></table>
+{% else %}<div class="k-empty">{{ I('plug') }}<b>Chưa có sản phẩm nào lấy hàng từ nguồn này</b><a class="btn" href="{{ base }}/hang">Xem hàng của nguồn</a></div>{% endif %}
+</section>
+
+{% elif tab == 'hang' %}
+<form class="k-tool" method="get" action="{{ base }}/hang" role="search"><label class="input">{{ I('search', 'ico sm') }}<input name="q" value="{{ q }}" placeholder="Tìm hàng của nguồn" aria-label="Tìm hàng của nguồn"></label>
+  <select name="loc" aria-label="Lọc" onchange="this.form.submit()"><option value="">Tất cả</option>{% for key, label in CATALOG_FILTER.items() %}<option value="{{ key }}"{% if loc == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></form>
+<section class="k-panel">{% if can_link %}<p class="k-pb muted" style="padding-bottom:0">Tạo nhanh: sản phẩm tạo ở dạng bản nháp; biểu tượng premium lấy từ danh mục đã chọn.</p>{% endif %}
+{% if items %}<table class="k-tbl few{{ ' rc' if items|length <= 5 }}"><thead><tr><th>Hàng của nguồn</th><th class="r">Giá nhập</th><th class="r">Tồn</th><th class="nol"></th><th class="acts-td r"></th></tr></thead><tbody>
+{% for x in items %}<tr><td><b>{{ x.r.name }}</b></td><td class="r" data-l="Giá nhập"><span class="num">{{ x.price|vnd }}</span></td><td class="r" data-l="Tồn">{{ x.stock }}</td>
+<td class="nol">{% if x.m %}{{ pill('ok', 'Đã liên kết') }}{% endif %}</td>
+<td class="acts-td r"><div class="acts">{% if x.m %}<a class="btn" href="{{ base }}#sp-{{ x.m.product_id }}">Xem liên kết</a>{% elif can_link %}<button class="btn" type="button" data-lk="{{ x.r.id }}" data-lk-name="{{ x.r.name }}" data-lk-price="{{ x.price }}">Liên kết</button><button class="btn primary" type="button" data-tn="{{ x.r.id }}" data-tn-name="{{ x.r.name }}" data-tn-price="{{ x.price }}" data-tn-desc="{{ x.r.description or '' }}">Tạo nhanh</button>{% endif %}</div></td></tr>
+{% endfor %}</tbody></table>
+<div class="k-foot"><span>Hiển thị {{ items|length }} / {{ total }} hàng</span></div>
+{% else %}<div class="k-empty">{{ I('search') }}<b>{% if total %}Không thấy hàng khớp bộ lọc{% else %}Chưa có danh sách hàng — bấm Đồng bộ{% endif %}</b>{% if q or loc %}<a class="btn" href="{{ base }}/hang">Bỏ lọc</a>{% endif %}</div>{% endif %}
+</section>
+
+{% elif tab == 'don' %}
+<section class="k-panel">{% if buys %}<table class="k-tbl few{{ ' rc' if buys|length <= 5 }}"><thead><tr><th>Mã nguồn</th><th>Hàng</th><th class="r">Giá nhập</th><th>Đơn của shop</th><th>Kết quả</th></tr></thead><tbody>
+{% for x in buys %}{% set o = x.o %}<tr><td><span class="k-key">{{ o.supplier_order_code or '—' }}</span><small>{{ o.created_at|dt }}</small></td><td data-l="Hàng">{{ x.name }}</td><td class="r" data-l="Giá nhập"><span class="num">{{ o.actual_cost_vnd|vnd if o.actual_cost_vnd is not none else '—' }}</span></td>
+<td data-l="Đơn của shop"><a class="id" href="{{ P }}/don-hang/{{ o.order_id }}">{{ x.code }}</a></td><td data-l="Kết quả">{{ pill(x.st[0], x.st[1]) }}</td></tr>
+{% endfor %}</tbody></table>{% if buys|length >= 200 %}<div class="k-foot"><span>Hiện 200 đơn mới nhất</span></div>{% endif %}
+{% else %}<div class="k-empty">{{ I('check') }}<b>Chưa có đơn mua từ nguồn này</b><span>Mỗi lần bot tự mua hàng ở {{ c.display_name }} sẽ ghi lại ở đây.</span></div>{% endif %}</section>
+
+{% else %}
+<form class="k-form" method="post" action="{{ base }}/ket-noi">{{ hidden() }}
+<section class="k-panel k-fsec"><div class="k-ph"><div><h2>Khoá kết nối</h2></div></div><div class="k-pb">
+  <div class="k-field"><label for="ng-ten">Tên nguồn</label><input id="ng-ten" name="display_name" class="k-in" value="{{ c.display_name }}" maxlength="120" required placeholder="Ví dụ: Shop A"><span class="hint">Tên bạn tự đặt, hiện ở thẻ nguồn và tiêu đề</span></div>
+  <div class="k-field"><label for="ng-url">Địa chỉ nguồn</label><input id="ng-url" name="base_url" type="url" inputmode="url" autocomplete="off" class="k-in" value="{{ c.base_url or '' }}" placeholder="https://…" maxlength="255"><span class="hint">Link API của nguồn, dạng https://…</span></div>
+  <div class="k-field"><label for="ng-key">Khoá API</label><div class="ng-key">{% if c.api_key_encrypted %}<span class="k-in ro k-key" id="ng-key-mask" aria-label="Khoá đã lưu, đang che">••••••••••••••••</span>{% endif %}<input id="ng-key" name="api_key" type="password" autocomplete="new-password" class="k-in k-key" maxlength="256" placeholder="Dán khoá mới"{% if c.api_key_encrypted %} hidden disabled{% endif %}>{% if c.api_key_encrypted %}<button class="btn" type="button" id="ng-key-doi">Đổi khoá</button>{% endif %}</div><span class="hint">{% if c.api_key_encrypted %}Đã che, bấm Đổi khoá để thay. Để trống thì giữ khoá cũ{% else %}Chưa có khoá: dán khoá API do nguồn cấp{% endif %}</span></div>
+  <div class="k-field"><label for="ng-nguong">Ngưỡng báo sắp hết tiền (đ)</label><input data-tien id="ng-nguong" name="nguong" class="k-in num" inputmode="numeric" value="{{ low_balance }}" maxlength="13" placeholder="50000"><span class="hint">Số dư dưới mức này thì báo cần nạp. Nhập 0 để tắt báo. Để trống thì dùng mức mặc định 50.000đ</span></div>
+</div></section>
+<section class="k-panel"><div class="k-ph"><div><h2>Bật / tắt</h2></div></div><div class="k-pb">
+  <div class="k-toggle"><div><b>Bật nguồn này</b><small>Tắt thì bot ngừng tự mua từ nguồn này</small></div><button type="button" class="k-sw" role="switch" aria-checked="{{ 'true' if c.is_enabled else 'false' }}" aria-label="Bật nguồn này"></button><input type="hidden" name="is_enabled" value="{{ 'true' if c.is_enabled else 'false' }}"></div>
+</div></section>
+<section class="k-panel"><div class="k-ph"><div><h2>IP máy chủ</h2></div><button class="btn" type="button" data-copy="ng-ip">Chép</button></div><div class="k-pb"><p class="muted" style="font-size:14px;margin-bottom:8px">Nhờ nguồn cho phép địa chỉ này nếu họ yêu cầu khai báo IP:</p><p class="k-key" id="ng-ip" style="font-size:18px;font-weight:600">{{ ipv4 }}</p>{% if ipv6 and ipv6 != 'Chưa xác định được' %}<p class="muted" style="font-size:13px;margin-top:6px">IPv6: <span class="k-key">{{ ipv6 }}</span></p>{% endif %}<p class="muted" style="font-size:12.5px;margin-top:6px">Kiểm tra lúc {{ ip_checked }}</p></div></section>
+<div class="k-save"><span>Có <b>thay đổi chưa lưu</b></span><div class="acts"><a class="btn" href="{{ base }}/ket-noi">Huỷ</a><button class="btn primary" type="submit">Lưu kết nối</button></div></div>
+</form>
+<script>(function(){var b=document.getElementById('ng-key-doi');if(!b)return;b.addEventListener('click',function(){var i=document.getElementById('ng-key');i.hidden=false;i.disabled=false;document.getElementById('ng-key-mask').hidden=true;b.hidden=true;i.focus()})})()</script>
+{% endif %}
+{% endblock %}
+{% block dialogs %}{% if tab == 'lien-ket' and can_relink and linked %}
+<dialog class="hp-dlg" id="dl-dlg" aria-labelledby="dl-h"><form class="hp-box" method="post" id="dl-f" data-base="{{ base }}/doi-lien-ket/">{{ hidden() }}
+  <div class="hp-dhd"><h2 id="dl-h">Đổi liên kết</h2><button type="button" class="hp-x" data-close aria-label="Đóng">{{ I('plus') }}</button></div>
+  <div class="hp-db"><p><b id="dl-name"></b> đang lấy hàng từ <b id="dl-cur"></b>. Chọn món khác của <b>{{ c.display_name }}</b>; giá nhập đổi theo món mới, cách tính giá bán và tự mua giữ nguyên.</p>
+    <div class="k-field"><label for="dl-sel">Món bên nguồn</label><select id="dl-sel" name="external_product_id" required aria-label="Món bên nguồn"><option value="">Chọn món</option>{% for x in choices %}<option value="{{ x.id }}">{{ x.name }} · {{ x.price|vnd }} · {{ 'còn ' ~ x.stock if x.stock > 0 else 'hết hàng' }}</option>{% endfor %}</select><span class="hint">Chỉ hiện món chưa liên kết với sản phẩm nào. Không thấy món mới thì bấm Đồng bộ</span></div></div>
+  <div class="hp-ft"><button type="button" class="btn" data-close>Huỷ</button><button type="submit" class="btn primary">Đổi liên kết</button></div></form></dialog>
+{% endif %}{% if tab == 'hang' and can_link %}
+<dialog class="hp-dlg" id="lk-dlg" aria-labelledby="lk-h"><form class="hp-box" method="post" action="{{ base }}/lien-ket">{{ hidden() }}<input type="hidden" name="external_product_id" id="lk-id">
+  <div class="hp-dhd"><h2 id="lk-h">Liên kết với sản phẩm của shop</h2><button type="button" class="hp-x" data-close aria-label="Đóng">{{ I('plus') }}</button></div>
+  <div class="hp-db"><p>Chọn sản phẩm của shop sẽ lấy hàng từ <b id="lk-name"></b> của <b>{{ c.display_name }}</b> (giá nhập <b id="lk-cost"></b>).</p>
+    <div class="k-field"><label for="lk-p">Sản phẩm của shop</label><select id="lk-p" name="product_id" required aria-label="Sản phẩm của shop"><option value="">Chọn sản phẩm</option>{% for p in products %}<option value="{{ p.id }}" data-img="{{ thumb_url(p, 'sp', p.category) }}">{{ p.name }}{% if p.product_type.value == 'MANUAL_SERVICE' %} (giao tay){% elif n_sources[p.id] %} (đã có {{ n_sources[p.id] }} nguồn · thêm nguồn này){% endif %}</option>{% endfor %}</select><span class="hint">Liên kết xong tự mua bật luôn (trừ khi sản phẩm còn kho tự nhập). Sản phẩm tự giao đã có nguồn: thêm món này vào cuối thứ tự ưu tiên (cùng cách tính giá), kể cả món khác của cùng nguồn; đổi thứ tự ở trang Sửa sản phẩm</span></div></div>
+  <div class="hp-ft"><button type="button" class="btn" data-close>Huỷ</button><button type="submit" class="btn primary">Liên kết</button></div></form></dialog>
+<dialog class="hp-dlg" id="tn-dlg" aria-labelledby="tn-h"><form class="hp-box" method="post" action="{{ base }}/tao-nhanh">{{ hidden() }}<input type="hidden" name="external_product_id" id="tn-id">
+  <div class="hp-dhd"><h2 id="tn-h">Tạo nhanh sản phẩm</h2><button type="button" class="hp-x" data-close aria-label="Đóng">{{ I('plus') }}</button></div>
+  <div class="hp-db"><p>Tạo sản phẩm nháp từ <b id="tn-name"></b> của <b>{{ c.display_name }}</b> (giá nhập <b id="tn-cost"></b>).</p>
+    <div class="k-field"><label for="tn-cat">Danh mục</label><select id="tn-cat" name="category_id" required aria-label="Danh mục"><option value="">Chọn danh mục</option>{% for cat in categories %}<option value="{{ cat.id }}" data-img="{{ thumb_url(cat, 'dm') }}">{{ cat.name }}</option>{% endfor %}</select></div>
+    <div class="k-field"><label for="tn-mk">Lãi cộng thêm (đ)</label><input data-tien class="k-in money" id="tn-mk" name="markup_vnd" type="number" min="0" required placeholder="Nhập số tiền lãi"><span class="hint">Giá bán = giá nhập + lãi: <b id="tn-sell">—</b></span></div>
+    <div class="k-field"><label for="tn-desc">Mô tả hiện trên bot</label><textarea class="k-in" id="tn-desc" name="description" rows="4" maxlength="5000" placeholder="Nguồn không gửi mô tả cho món này"></textarea><span class="hint">Lấy sẵn từ nguồn, sửa được trước khi tạo</span></div>
+    <div class="k-field"><label for="tn-bh">Bảo hành (ngày)</label><input class="k-in money" id="tn-bh" name="warranty_days" type="number" min="0" value="0"></div>
+    <label class="k-check"><input type="checkbox" name="auto_price" value="true"><span><b>Tự đổi giá bán theo giá nguồn</b><small>Giá nguồn đổi thì giá bán = giá nhập mới + lãi ở trên</small></span></label>
+    <label class="k-check"><input type="checkbox" name="notify_on_restock" value="true"><span><b>Báo khách khi nguồn có hàng lại</b></span></label></div>
+  <div class="hp-ft"><button type="button" class="btn" data-close>Huỷ</button><button type="submit" class="btn primary">Tạo bản nháp</button></div></form></dialog>
+{% endif %}{% endblock %}
+{% block scripts %}{% if tab == 'lien-ket' and can_relink and linked %}<script>(function(){var $=function(i){return document.getElementById(i)};
+document.addEventListener('click',function(e){var b=e.target.closest('[data-dl]');if(!b)return;$('dl-f').action=$('dl-f').dataset.base+b.dataset.dl;$('dl-name').textContent=b.dataset.dlName;$('dl-cur').textContent=b.dataset.dlCur;$('dl-dlg').showModal()})})()</script>{% endif %}{% if tab == 'hang' and can_link %}<script>(function(){var $=function(i){return document.getElementById(i)},cost=0,vnd=function(n){return Number(n).toLocaleString('vi-VN')+'đ'};
+function sell(){var m=$('tn-mk').value;$('tn-sell').textContent=m===''?'—':vnd(cost+(+m||0))}$('tn-mk').addEventListener('input',sell);
+document.addEventListener('click',function(e){var b=e.target.closest('[data-lk]');if(b){$('lk-id').value=b.dataset.lk;$('lk-name').textContent=b.dataset.lkName;$('lk-cost').textContent=vnd(b.dataset.lkPrice);$('lk-dlg').showModal();return}
+  b=e.target.closest('[data-tn]');if(b){$('tn-id').value=b.dataset.tn;$('tn-name').textContent=b.dataset.tnName;cost=+b.dataset.tnPrice;$('tn-desc').value=b.dataset.tnDesc||'';$('tn-cost').textContent=vnd(cost);sell();$('tn-dlg').showModal()}})})()</script>{% endif %}{% endblock %}

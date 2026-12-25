@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block pgcls %}pg pg-tab{% endblock %}
+{% macro hidden() %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endmacro %}
+{% macro ck(x, field, title, sub) %}<label class="k-check"><input type="checkbox" name="{{ field }}" value="true"{% if x.on[field] %} checked{% endif %}><span><b>{{ title }}</b><small class="muted">{{ sub }}</small></span></label>{% endmacro %}
+{% block body %}
+<div class="k-head"><div><h1>Thông báo</h1><p>Tin tự động gửi khách và cảnh báo nội bộ bật/tắt riêng cho từng bot</p></div></div>
+{% set tab = 'cai-dat' %}{% include "_thong_bao_tabs.html" %}
+{% for x in panels %}{% set b = x.b %}
+<form class="k-panel" id="bot-{{ b.id }}" method="post" action="{{ P }}/thong-bao/cai-dat/{{ b.id }}">{{ hidden() }}
+<div class="k-ph"><div><h2>{{ b.display_name }}</h2><p>{% if b.telegram_username %}@{{ b.telegram_username }} · {% endif %}{{ 'bot mặc định' if b.is_default else 'bot phụ' }}</p></div></div>
+<div class="k-pb"><div class="k-grid2"><div class="k-form">
+  <div class="k-field"><span class="lb">Tin tự động gửi khách</span>
+    {{ ck(x, 'customer_notifications_enabled', 'Cho gửi tin hàng loạt', 'Cho phép gửi tin từ tab Gửi khách') }}
+    {{ ck(x, 'notify_order_expired', 'Báo đơn hết hạn', 'Tự báo khách khi quá thời gian thanh toán') }}
+    {{ ck(x, 'notify_paid_out_of_stock', 'Báo đã trả tiền nhưng hết hàng', 'Báo tiền đã hoàn về ví để khách không phải chờ') }}
+    <span class="hint">Tin giao hàng luôn gửi, không tắt được</span></div>
+  <div class="k-field"><label for="ids-{{ b.id }}">ID Telegram của admin nhận đơn giao tay</label><input class="k-in" id="ids-{{ b.id }}" name="admin_telegram_ids" inputmode="numeric" maxlength="500" value="{{ x.ids or '' }}" placeholder="Ví dụ: 123456789, 987654321"><span class="hint">Chỉ nhập số, cách nhau bằng dấu phẩy. Mỗi admin bấm /start với {{ '@' ~ b.telegram_username if b.telegram_username else 'bot' }} một lần. Trả lời tin báo đơn để giao cho khách</span></div>
+</div><div class="k-form">
+  <div class="k-field"><span class="lb">Hiện trong Thông báo nội bộ</span>
+    {{ ck(x, 'admin_notify_order', 'Đơn hàng', 'Tạo đơn, huỷ và hết hạn') }}
+    {{ ck(x, 'admin_notify_payment', 'Thanh toán', 'Khớp tiền và trường hợp cần đối soát') }}
+    {{ ck(x, 'admin_notify_stock', 'Kho hàng', 'Sắp hết, hết hàng và lỗi giao kho') }}
+    {{ ck(x, 'admin_notify_bot', 'Bot', 'Trạng thái bot và kết nối') }}
+    {{ ck(x, 'admin_notify_system', 'Hệ thống', 'Cảnh báo vận hành chung') }}</div>
+</div></div></div>
+<div class="k-foot"><span>Chỉ áp dụng cho {{ b.display_name }}</span><button class="btn primary" type="submit">Lưu cài đặt</button></div>
+</form>
+{% else %}<section class="k-panel"><div class="k-empty">{{ I('bell') }}<b>Chưa có bot</b><span class="muted">Tạo bot trước rồi mới cài thông báo</span></div></section>{% endfor %}
+{% endblock %}

@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% macro panel(h, sub='') %}<section class="k-panel"><div class="k-ph"><div><h2>{{ h }}</h2>{% if sub %}<p>{{ sub }}</p>{% endif %}</div></div>{{ caller() }}</section>{% endmacro %}
+{% macro hidden() %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endmacro %}
+{% block body %}
+{% set name = ' '.join([u.first_name or '', u.last_name or '']).strip() or 'Khách Telegram' %}
+{% set st = claim.status.value %}
+<div class="k-head"><div><a class="k-back" href="{{ P }}/bao-hanh">{{ I('right', 'ico sm') }}Bảo hành</a><h1>Phiếu bảo hành · {{ order.order_code }}</h1>
+  <p>{{ item.product_name_snapshot if item else '—' }} · mở lúc {{ claim.created_at|dt }}</p></div>
+  <div class="acts">{{ pill(state[1], state[0]) }}</div></div>
+<div class="k-grid2"><div>
+  {% call panel('Khách báo') %}
+  <div class="k-pb"><p class="bh-ly">{{ claim.reason }}</p>
+  {% if evidence %}<div class="bh-anh">{% for f in evidence %}<a href="{{ P }}/bao-hanh/{{ claim.id }}/tep/{{ f.id }}" target="_blank" rel="noopener"><img src="{{ P }}/bao-hanh/{{ claim.id }}/tep/{{ f.id }}" alt="Ảnh khách gửi {{ loop.index }}" loading="lazy"></a>{% endfor %}</div>
+  {% else %}<p class="muted">Khách chưa gửi ảnh.</p>{% endif %}</div>
+  {% endcall %}
+
+  {% if st in ('OPEN', 'WAITING_STOCK') %}
+  {% call panel('Đổi tài khoản', 'Bot gửi tài khoản mới cho khách; tài khoản cũ vẫn giữ trong lịch sử đã bán') %}
+  <div class="k-pb">{% if st == 'WAITING_STOCK' %}<div class="k-note">{{ I('alert', 'ico sm') }}<span>Kho đang hết hàng thay thế. Nhập thêm hàng vào kho của sản phẩm này rồi bấm Đổi tài khoản lại.</span></div>{% endif %}
+  <form class="k-form" method="post" action="{{ P }}/bao-hanh/{{ claim.id }}/doi">{{ hidden() }}
+    <div class="k-field wide"><label for="bh-mode">Hạn bảo hành sau khi đổi</label><select id="bh-mode" name="mode" aria-label="Hạn bảo hành sau khi đổi"><option value="CONTINUE">Giữ hạn cũ · không cộng thêm ngày</option><option value="RESTART">Bảo hành lại từ đầu · tính từ lúc giao tài khoản mới</option></select></div>
+    <div><button class="btn primary" type="button" data-xn="Giao tài khoản thay thế?" data-xn-b="Bot sẽ gửi tài khoản mới từ kho cho <b>{{ name }}</b>." data-xn-ok="Đổi tài khoản">Đổi tài khoản</button></div>
+  </form></div>
+  {% endcall %}
+  {% call panel('Từ chối bảo hành') %}
+  <div class="k-pb"><form class="k-form" method="post" action="{{ P }}/bao-hanh/{{ claim.id }}/tu-choi">{{ hidden() }}
+    <div class="k-field wide"><label for="bh-tc">Lý do từ chối</label><textarea class="k-in" id="bh-tc" name="reason" rows="3" minlength="5" maxlength="2000" required placeholder="Ví dụ: khách tự đổi mật khẩu, hết hạn bảo hành"></textarea></div>
+    <div><button class="btn danger" type="submit">Từ chối</button></div>
+  </form></div>
+  {% endcall %}
+  {% elif st == 'REPLACEMENT_REVIEW' %}
+  {% call panel('Kiểm tra việc giao tài khoản') %}
+  <div class="k-pb">
+    <div class="k-note">{{ I('alert', 'ico sm') }}<span>Telegram có thể đã nhận tin dù hệ thống chưa xác nhận được. <b>Xem cuộc trò chuyện với khách</b> trước khi chọn.</span></div>
+    <div class="dl-acts">
+      <form method="post" action="{{ P }}/bao-hanh/{{ claim.id }}/kiem-tra">{{ hidden() }}<input type="hidden" name="resolution" value="delivered"><button class="btn" type="button" data-xn="Khách đã nhận tài khoản mới?" data-xn-b="Chỉ chọn khi đã thấy khách <b>ĐÃ nhận</b> tài khoản mới." data-xn-ok="Xác nhận đã đổi">Khách đã nhận · xác nhận đổi</button></form>
+      <form method="post" action="{{ P }}/bao-hanh/{{ claim.id }}/kiem-tra">{{ hidden() }}<input type="hidden" name="resolution" value="retry"><button class="btn danger" type="button" data-xn="Gửi lại tài khoản mới?" data-xn-b="Chỉ gửi lại khi đã kiểm tra <b>khách CHƯA nhận</b>. Gửi lại có thể tạo tin trùng." data-xn-ok="Gửi lại">Khách chưa nhận · gửi lại</button></form>
+    </div></div>
+  {% endcall %}
+  {% elif st == 'NEED_INFO' %}
+  {% call panel('Chờ khách bổ sung') %}<div class="k-pb"><p class="muted">Khách cần gửi thêm thông tin trong bot. Phiếu tự về “Mới · chờ kiểm tra” khi khách gửi.</p></div>{% endcall %}
+  {% elif st in ('REPLACEMENT_PENDING', 'REPLACEMENT_SENDING') %}
+  {% call panel('Đang gửi tài khoản mới') %}<div class="k-pb"><p class="muted">Bot đang gửi tài khoản thay thế cho khách, không cần làm gì thêm.</p></div>{% endcall %}
+  {% endif %}
+
+  {% if refund %}
+  {% call panel('Biên lai hoàn tiền') %}
+  <div class="k-pb">{% if receipt %}<a class="btn" href="{{ P }}/bao-hanh/{{ claim.id }}/tep/{{ receipt.id }}" target="_blank" rel="noopener">Xem / tải biên lai</a>
+  {% else %}<form class="k-form" method="post" action="{{ P }}/bao-hanh/{{ claim.id }}/bien-lai" enctype="multipart/form-data">{{ hidden() }}
+    <div class="k-field wide"><span class="lb">Ảnh hoặc PDF biên lai</span><label class="k-up">{{ I('plus', 'ico sm') }}<span>Chọn tệp</span><input type="file" name="receipt" accept="image/jpeg,image/png,application/pdf" required aria-label="Chọn biên lai"></label><span class="hint">JPG, PNG hoặc PDF, tối đa 5 MB. Chỉ chủ cửa hàng xem được</span></div>
+    <div><button class="btn" type="submit">Lưu biên lai</button></div>
+  </form>{% endif %}</div>
+  {% endcall %}
+  {% endif %}
+</div><div>
+  {% call panel('Phiếu') %}
+  <dl class="k-kv"><dt>Đơn</dt><dd><a class="id" href="{{ P }}/don-hang/{{ order.id }}">{{ order.order_code }}</a></dd>
+    <dt>Khách</dt><dd><a class="lk" href="{{ P }}/khach-hang/{{ u.id }}">{{ name }}</a></dd>
+    <dt>Sản phẩm</dt><dd>{{ item.product_name_snapshot if item else '—' }}</dd>
+    <dt>Giá khách trả</dt><dd class="num">{{ order.total_vnd|vnd }}</dd>
+    <dt>Hạn bảo hành</dt><dd>{{ coverage.warranty_expires_at|dt if coverage else '—' }}</dd>
+    {% if coverage %}<dt>Tài khoản đang dùng</dt><dd><a class="lk" href="{{ P }}/kho/da-ban?q={{ coverage.current_inventory_item_id }}">Xem trong Đã bán</a></dd>{% endif %}
+    <dt>Sau khi đổi</dt><dd>{{ {'RESTART': 'Bảo hành lại từ đầu', 'CONTINUE': 'Giữ hạn cũ'}.get(claim.replacement_mode.value if claim.replacement_mode else '', 'Chưa chọn') }}</dd>
+    {% if claim.resolution_note %}<dt>Kết quả</dt><dd>{{ claim.resolution_note }}</dd>{% endif %}
+    {% if refund %}<dt>Hoàn tiền</dt><dd><span class="num">{{ refund.amount_vnd|vnd }}</span>{% if refund.transferred_at %} · {{ refund.transferred_at|dt }}{% else %} · chờ chuyển{% endif %}</dd>{% endif %}</dl>
+  {% endcall %}
+  {% call panel('Hoàn tiền') %}
+  <div class="k-pb dl-side">{% if st in ('OPEN', 'WAITING_STOCK') %}<p class="muted">Lập phiếu hoàn về ngân hàng của khách. Doanh thu chỉ giảm khi bạn ghi đã chuyển khoản.</p><a class="btn" href="{{ P }}/don-hang/{{ order.id }}/hoan-tien">Hoàn tiền cho khách</a>
+  {% elif st == 'REFUND_PENDING' %}<p class="muted">Đã lập phiếu hoàn, chờ bạn chuyển khoản rồi ghi mã giao dịch.</p><a class="btn primary" href="{{ P }}/don-hang/{{ order.id }}/hoan-tien">Ghi đã chuyển tiền</a>
+  {% elif st == 'REFUNDED' %}<p class="muted">Đã hoàn tiền xong.</p><a class="btn" href="{{ P }}/don-hang/{{ order.id }}/hoan-tien">Xem phiếu hoàn</a>
+  {% else %}<p class="muted">Phiếu đang {{ state[0]|lower }}, chưa hoàn tiền được.</p>{% endif %}</div>
+  {% endcall %}
+</div></div>
+{% endblock %}

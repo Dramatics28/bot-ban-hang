@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block pgcls %}pg pg-tab{% endblock %}
+{% block body %}
+{% set base_q = {'q': q, 'tt': tt} %}
+<div class="k-head"><div><h1>Đơn hàng</h1><p>{{ total }} đơn{% if scope_bot %} · bot {{ scope_bot.name }}{% endif %} · theo dõi đơn từ Telegram và trạng thái xử lý</p></div>
+  <div class="acts"><a class="btn" href="{{ P }}/don-hang.csv{% if csv_q %}?{{ csv_q }}{% endif %}">Xuất file</a></div></div>
+<nav class="k-tabs"><a href="{{ P }}/don-hang"{% if not loc %} aria-current="page"{% endif %}>Tất cả{% if not loc %}<span class="n">{{ total }}</span>{% endif %}</a><a href="{{ P }}/don-hang?loc=giao-tay"{% if loc == 'giao-tay' %} aria-current="page"{% endif %}>Giao tay<span class="n">{{ n_manual }}</span></a><a href="{{ P }}/don-hang?loc=api"{% if loc == 'api' %} aria-current="page"{% endif %}>API cần kiểm tra<span class="n">{{ n_api }}</span></a><a href="{{ P }}/bao-hanh">Bảo hành</a></nav>
+<form class="k-tool" method="get" action="{{ P }}/don-hang" role="search">{% if loc %}<input type="hidden" name="loc" value="{{ loc }}">{% endif %}
+  <label class="input">{{ I('search', 'ico sm') }}<input name="q" value="{{ q }}" placeholder="Mã đơn, tên hoặc username" aria-label="Tìm đơn"></label>
+  <select name="tt" aria-label="Trạng thái" onchange="this.form.submit()"><option value="">Mọi trạng thái</option>{% for key, label in STATUS_FILTER.items() %}<option value="{{ key }}"{% if tt == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+  <select name="tg" aria-label="Thời gian" onchange="this.form.submit()">{% for key, label in TIME_FILTER.items() %}<option value="{{ key }}"{% if tg == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+</form>
+<section class="k-panel">
+{% if rows %}
+<table class="k-tbl few"><thead><tr><th>Mã đơn</th><th>Khách hàng</th><th class="hide-m">Sản phẩm</th><th class="r">Giá trị</th><th>Trạng thái</th></tr></thead><tbody>
+{% for r in rows %}{% set o = r.o %}<tr><td><a class="id" href="{{ P }}/don-hang/{{ o.id }}">{{ o.order_code }}</a><small>{{ o.created_at|dt }}</small></td>
+<td data-l="Khách hàng"><b>{{ o.user.first_name or 'Khách Telegram' }}</b><small>{{ '@' ~ o.user.telegram_username if o.user.telegram_username else 'ID ' ~ o.user.telegram_user_id }}</small></td>
+<td class="hide-m" data-l="Sản phẩm">{% if r.item %}<span class="ord-p">{% if r.img %}<img class="wimg sm" src="{{ P }}/anh/sp/{{ r.item.product_id }}" alt="" loading="lazy">{% else %}<span class="wimg sm" style="--h:{{ r.hue }}" aria-hidden="true">{{ r.item.product_name_snapshot[:1]|upper }}</span>{% endif %}{{ r.item.product_name_snapshot }}{% if r.item.quantity > 1 %} ×{{ r.item.quantity }}{% endif %}</span>{% else %}—{% endif %}</td>
+<td class="r" data-l="Giá trị"><b class="num">{{ o.total_vnd|vnd }}</b>{% set pf = r.pf %}{% if pf %}{% if pf.hoan_ca %}{% elif pf.lai is none %}<small class="ord-lai na" title="Đơn chưa có giá nhập nên chưa tính được lãi">Lãi chưa rõ</small>{% else %}<small class="ord-lai num{{ ' bad' if pf.lai < 0 }}">{{ 'Lỗ' if pf.lai < 0 else 'Lãi' }} {{ (pf.lai|abs)|vnd }}</small>{% endif %}{% if pf.hoan %}<small class="ord-hoan num">Hoàn {{ pf.hoan|vnd }}</small>{% endif %}{% endif %}</td>
+<td data-l="Trạng thái">{{ pill(r.state[1], r.state[0]) }}</td></tr>
+{% endfor %}</tbody></table>
+<div class="k-foot"><span>Hiển thị {{ rows|length }} / {{ total }} đơn</span>{% if more %}<a class="btn" href="{{ P }}/don-hang?{{ more }}">Xem thêm</a>{% endif %}</div>
+{% else %}
+<div class="k-empty">{{ I('check') }}<b>{% if loc == 'giao-tay' %}Không có đơn giao tay nào đang chờ{% elif loc == 'api' %}Không có đơn API cần kiểm tra{% elif q %}Không thấy đơn khớp “{{ q }}”{% else %}Chưa có đơn trong khoảng thời gian này{% endif %}</b>{% if q or tt or tg != '30' %}<a class="btn" href="{{ P }}/don-hang{% if loc %}?loc={{ loc }}{% endif %}">Bỏ lọc</a>{% endif %}</div>
+{% endif %}
+</section>
+{% endblock %}

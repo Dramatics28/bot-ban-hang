@@ -1,0 +1,58 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "telegram-sales-bot"
+version = "0.1.0"
+description = "Telegram sales bot with VND webhook payments and automatic delivery"
+authors = [{ name = "Asv" }]  # https://t.me/appstoreviet
+requires-python = ">=3.11"
+dependencies = [
+  "aiosqlite>=0.20,<1",
+  "aiogram>=3.13,<4",
+  "alembic>=1.13,<2",
+  "asyncpg>=0.29,<1",
+  "cryptography>=43,<46",
+  "fastapi>=0.115,<1",
+  "greenlet>=3.1,<4",
+  "httpx>=0.27,<1",
+  "segno>=1.6,<2",  # QR chữ cho thanh toán USDT
+  "jinja2>=3.1,<4",
+  "pydantic-settings>=2.6,<3",
+  "python-multipart>=0.0.12,<1",
+  "sqlalchemy[asyncio]>=2.0.36,<3",
+  "uvicorn[standard]>=0.32,<1",
+  "a2wsgi>=1.10,<2",  # deploy/cpanel/app.cgi
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.3,<9",
+  "pytest-asyncio>=0.24,<1",
+  "ruff>=0.8,<1",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["app"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC"]
+
+[tool.ruff.lint.per-file-ignores]
+"app/web/admin.py" = ["E501"]
+"app/web/admin_ui.py" = ["E501"]
+"app/web/partner.py" = ["E501"]
+"app/web/suppliers.py" = ["E501"]
+"app/web/warranty.py" = ["E501"]
+"app/services/binance_reader.py" = ["E501"]  # giữ nguyên code usdt-payment-kit
+"alembic/versions/20261002_0024_supplier_connections.py" = ["E501"]
+"alembic/versions/20261002_0025_warranty.py" = ["E501"]

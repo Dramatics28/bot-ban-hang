@@ -1,0 +1,237 @@
+/* Web quản trị mới: phần thêm ngoài bản mẫu (tokens/base/kit/b/d.css giữ nguyên như mẫu). */
+
+/* Giao diện › Bo góc: đè 3 biến bo góc của kiểu đang dùng */
+html[data-bo="it"]{--r-sm:4px;--r-md:6px;--r-lg:8px}
+html[data-bo="nhieu"][data-theme="b"]{--r-sm:12px;--r-md:18px;--r-lg:24px}
+html[data-bo="nhieu"][data-theme="d"]{--r-sm:16px;--r-md:22px;--r-lg:28px}
+
+/* Giao diện › Cỡ chữ: phóng cả trang (giữ tỉ lệ chữ/khoảng cách như mẫu) */
+html[data-co="nho"]{zoom:.92}
+html[data-co="lon"]{zoom:1.1}
+@media (min-width:2400px){html[data-co="nho"]{zoom:1.06}html[data-co="lon"]{zoom:1.27}}
+@media (min-width:3200px){html[data-co="nho"]{zoom:1.38}html[data-co="lon"]{zoom:1.65}}
+
+/* ảnh thật của danh mục/sản phẩm trong ô .wimg */
+img.wimg{object-fit:cover;background:var(--surface-2);border:1px solid var(--line)}
+
+/* form một nút (công tắc, ↑↓) nằm gọn trong dòng */
+form.inl{display:inline-flex;margin:0}
+.k-sw[type=submit]{cursor:pointer}
+
+/* link sang trang web cũ */
+a.cu::after{content:" ↗";font-size:.85em;color:var(--muted)}
+
+/* Giao diện: nút chọn bo góc / cỡ chữ */
+.gd-seg{display:flex;flex-wrap:wrap;gap:8px}
+.gd-seg label{display:inline-flex;align-items:center;min-height:var(--tap);padding:0 16px;border:1px solid var(--edge);border-radius:var(--r-sm);background:var(--surface);font-weight:600;cursor:pointer}
+.gd-seg input{position:absolute;opacity:0;pointer-events:none}
+.gd-seg label:has(input:checked){border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
+.gd-seg label:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
+.gd-pal input,.gd-kieu input{position:absolute;opacity:0;pointer-events:none}
+
+/* báo lỗi đăng nhập */
+.lg-err{margin:0 0 12px;padding:10px 12px;border-radius:var(--r-sm);background:var(--bad-bg);color:var(--bad);font-weight:600;font-size:14px}
+
+/* phân trang danh sách */
+.k-pager{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;border-top:1px solid var(--line);color:var(--muted);font-size:14px}
+.k-pager div{display:flex;gap:8px}
+
+/* Chi tiết đơn: hàng đã giao, khối chữ cũ (thông tin khách) */
+.dl-txt{white-space:pre-wrap;overflow-wrap:anywhere;margin:12px 0 8px;padding:12px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface-2)}
+.dl-h{margin:16px 0 0}
+.dl-acts{display:grid;gap:8px;margin-top:12px}
+.dl-acts .btn,.dl-side .btn{width:100%}
+.dl-side{display:grid;gap:8px}
+.old-html{display:grid;gap:8px;margin:8px 0 12px;font-size:14px}
+.old-html .subtle{color:var(--muted)}
+.old-html pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 0;padding:10px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface-2);font-family:var(--mono);font-size:13.5px}
+.old-html .notice{padding:10px 12px;border-radius:var(--r-sm);background:var(--warn-bg);color:var(--ink)}
+.k-form{display:grid;gap:12px;margin-top:8px}
+
+/* Menu (điện thoại): nút Đăng xuất trông như một dòng menu; dấu ↗ (web cũ) đặt sau tên mục */
+.k-menu-f{margin:0}
+.k-menu-f button{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:12px;width:100%;min-height:52px;padding:0 16px;border-bottom:1px solid var(--line);font-weight:600;cursor:pointer}
+.k-menu-f button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.k-menu-f button small{font-weight:500;color:var(--muted)}
+.k-menu-f button .ico.go{margin-left:auto;color:var(--muted)}
+.k-menu nav a.cu::after{content:none}
+.k-menu nav a.cu>span:first-of-type::after{content:" ↗";color:var(--muted)}
+
+/* Lãi ≤ 0 nằm trên khối doanh thu nền tối/màu: chữ đỏ trên nền đỏ nhạt cho đủ tương phản (≥4.5:1) */
+.hero .lai-v.bad b,.tile.hero .lai-v.bad b,.h-chart em small.bad{background:var(--bad-bg);color:var(--bad);padding:0 5px;border-radius:5px}
+/* Sản phẩm */
+.sw:disabled{opacity:.4;cursor:not-allowed}
+.sect-empty{padding:14px 18px;font-size:13.5px;color:var(--muted)}
+.sect,.dsec,.pr,.dpr{scroll-margin-top:84px}
+@media (max-width:860px){.cat-ed.cu::after{content:none}}
+/* Nguồn API › Kết nối */
+.ng-key{display:flex;gap:8px;align-items:center}.ng-key .k-in{flex:1;min-width:0}
+@media (min-width:701px){.k-tbl.few td.acts-td .acts{flex-wrap:nowrap}}
+.k-tbl tr[id]{scroll-margin-top:84px}.k-tbl tr:target,.k-tbl tr:target td{background:var(--surface-2)}
+/* Kho từng sản phẩm / chi tiết khách: trên điện thoại khối chính lên trước danh sách dài */
+@media (max-width:860px){.kho-nh,.kh-side{order:-1}}
+/* Bảo hành: lời khách giữ xuống dòng, ảnh khách gửi */
+.bh-ly{white-space:pre-line;overflow-wrap:anywhere}
+.bh-anh{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}.bh-anh img{width:132px;height:132px;object-fit:cover;border-radius:var(--r-sm);border:1px solid var(--line-strong)}
+/* Thông báo nội bộ: ô chọn cạnh nội dung, dòng chưa đọc */
+.tbn-it{display:flex;gap:12px;align-items:flex-start}.tbn-ck{width:18px;height:18px;margin:2px 0 0;flex:none;accent-color:var(--accent)}
+.k-tbl td small.tbn-new{color:var(--warn);font-weight:600}
+.tbn-more summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--link);margin-top:4px}
+.k-field[hidden]{display:none}
+@media (max-width:700px){#tb-f .k-ph{flex-wrap:wrap}#tb-f .k-ph .acts{flex-wrap:wrap;width:100%}}
+.rf-acc{display:inline-flex;gap:8px;align-items:center;flex-wrap:nowrap}
+/* Thêm nguồn: kết quả Kiểm tra kết nối */
+.ts-res{margin:0;padding:10px 12px;border-radius:var(--r-sm);font-size:13.5px;font-weight:600;border:1px solid var(--line-strong)}.ts-res.ok{color:var(--ok);background:var(--ok-bg)}.ts-res.bad{color:var(--bad);background:var(--bad-bg)}
+/* So sánh giá */
+.dp-okno{display:flex;gap:4px;justify-content:flex-end;flex-wrap:wrap;margin-top:4px}
+.ss-gt{margin-top:6px}.ss-cm{margin-top:10px}
+.ss-in{color:var(--ink-2);font-size:12px;line-height:1.35;max-width:170px;margin-left:auto;text-align:right}
+.ss-list .ss-in{display:none!important}
+.ss-list small.ss-hh{color:var(--bad)}
+@media (max-width:1100px){.ss-list .r{flex:0 0 auto;max-width:62%}.ss-list .dp-okno{flex-wrap:nowrap}.ss-list .ss-g{margin-left:auto}}
+/* Bot của tôi · Trang chủ chung */
+.tc-view{display:flex;flex-wrap:wrap;gap:8px}
+.tc-view a{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 16px;border:1px solid var(--edge);border-radius:var(--r-pill);background:var(--surface);font:600 14px var(--font);color:var(--ink);text-decoration:none}
+.tc-view a:hover{border-color:var(--ink)}
+.tc-view a[aria-current]{background:var(--solid,var(--ink));border-color:var(--solid,var(--ink));color:var(--solid-accent,var(--surface))}
+.tc-view a[aria-current]::before{content:"✓"}
+img.tg-pe{background:none;border-radius:0;object-fit:contain}
+.tg-k img.wimg{width:20px;height:20px;object-fit:contain;background:none}
+.tc-sup{margin-top:8px;max-width:280px}
+
+/* logo sản phẩm trước tên ở khối Bán chạy (.li b là block) */
+b.ord-p{display:flex}.ord-p>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+
+/* ===== 12/12 màn rộng (27 inch 2560×1440, 4K phóng 150%). Chỉ từ 1921px: màn 1920 và điện thoại giữ nguyên ===== */
+@media (min-width:1921px){
+  .top-in,.wrap{max-width:1880px}
+  .dapp{max-width:1960px}
+  .pg:not(.pg-form),.pg-tab{max-width:none}  /* trang dùng hết khung; form vẫn 880px, ô chữ dài vẫn 72ch */
+  .k-cards{grid-template-columns:repeat(auto-fill,minmax(360px,1fr))}
+  .mt-tbl{max-width:none}
+  /* khung chi tiết rộng: nhãn và giá trị đứng gần nhau thay vì hai mép */
+  .k-kv{grid-template-columns:minmax(180px,max-content) 1fr}.k-kv dd{text-align:left}
+  .k-panel:has(>.k-tbl.few){max-width:none}  /* bảng ≤5 cột: dàn đều hết bề ngang */
+  .k-tbl.few:not(.rc) th:not(:first-child),.k-tbl.few:not(.rc) td:not(:first-child){width:auto}
+  .k-menu{grid-template-columns:repeat(3,minmax(0,1fr));align-items:start}
+}
+@media (min-width:2400px){
+  html{zoom:1.2}html[data-co="nho"]{zoom:1.1}html[data-co="lon"]{zoom:1.32}
+  .top-in,.wrap{max-width:2000px}
+  .dapp{max-width:2100px}
+  /* Tổng quan kiểu B: "Cần làm ngay" đứng cạnh khối doanh thu */
+  .wrap:has(>.hero){display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);column-gap:var(--sp-6);align-content:start}
+  .wrap:has(>.hero)>*{grid-column:1/-1}
+  .wrap:has(>.hero)>.hero{grid-column:1;grid-row:2/span 2}
+  .wrap:has(>.hero)>.sec-t:has(+.tasks){grid-column:2;grid-row:2;margin-top:0}
+  .wrap:has(>.hero)>.tasks{grid-column:2;grid-row:3;grid-template-columns:1fr 1fr;align-content:start}
+  .wrap:has(>.hero)>.cols{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+}
+/* Tài chính trên điện thoại: số tiền + trạng thái một hàng, chữ dài (tài khoản, mã, lý do) mỗi thứ một hàng */
+@media (max-width:700px){.tc-tbl td.r{text-align:left}.tc-tbl td[data-l="Tài khoản nhận"],.tc-tbl td[data-l="Mã thanh toán"],.tc-tbl td[data-l="Lý do"]{grid-column:1/-1}}
+
+/* Mục đang beta (CTV): hiện chữ Beta, không bấm được */
+a.off{cursor:not-allowed;color:var(--muted)}a.off:hover{background:none}
+.beta{display:inline-block;padding:1px 7px;border-radius:var(--r-pill);border:1px solid var(--line-strong);font:600 11px/1.5 var(--font);color:var(--ink-2);vertical-align:middle;margin-left:4px}
+/* Cấu hình thanh toán */
+.tt-st{margin:0 0 14px}
+.tt-url{margin:0 0 8px;white-space:pre-wrap;word-break:break-all}
+.tt-url+.btn{align-self:flex-start;justify-self:start;width:auto}
+.k-tbl.few td.tt-so small{white-space:nowrap}
+/* Lãi từng đơn (Đơn hàng, chi tiết đơn) */
+.ord-lai{color:var(--ok);font-weight:600}.k-tbl td small.ord-lai{color:var(--ok);font-weight:600}.k-tbl.few:not(.rc) td small.ord-lai{white-space:nowrap}.k-tbl small.ord-lai.bad,.ord-lai.bad{color:var(--bad)}.k-tbl small.ord-lai.na{color:var(--muted);font-weight:400}
+.k-tbl td small.ord-hoan{color:var(--warn);font-weight:600}.k-tbl.few:not(.rc) td small.ord-hoan{white-space:nowrap}
+/* Hoàn tiền: chọn số dư bot / QR (21/12) */
+.rf-cach{border:0;padding:0;margin:0;display:grid;gap:8px;min-width:0}.rf-cach legend{padding:0;margin-bottom:6px}.rf-qr{display:block;max-width:min(280px,100%);max-height:360px;margin:12px 0;border:1px solid var(--line-strong);border-radius:var(--r-sm);background:#fff}
+
+/* ===== 24/12 Chuyển động. Chỉ transform/opacity để không giật trên iPhone; máy bật "Giảm chuyển động" thì tắt hết. ===== */
+.k-tai{position:fixed;top:0;left:0;right:0;height:3px;z-index:2000;background:var(--accent);transform:scaleX(.7);transform-origin:left;pointer-events:none}
+.btn.dang-gui{position:relative;color:transparent!important}
+.btn.dang-gui>*{visibility:hidden}
+.btn.dang-gui::after{content:"";position:absolute;inset:0;margin:auto;width:16px;height:16px;border:2px solid var(--muted);border-top-color:transparent;border-radius:50%}
+@media (prefers-reduced-motion:no-preference){
+  /* chuyển trang: giữ trang cũ trên màn tới khi trang mới sẵn sàng rồi mờ chồng; thanh trên và thanh đáy đứng yên */
+  @view-transition{navigation:auto}
+  ::view-transition-group(*){animation-duration:.26s;animation-timing-function:var(--ease-out)}
+  ::view-transition-old(root){animation:none}
+  ::view-transition-new(root){animation:k-hien .2s ease-out both}
+  .tabbar{view-transition-name:k-day}
+  .top{view-transition-name:k-tren}
+  .dside{view-transition-name:k-ben}
+  /* đang mở tấm trượt / hộp thoại: để chúng nằm đúng lớp trên thanh đáy trong ảnh chụp */
+  html:is(.hk-open,:has(dialog[open])) :is(.tabbar,.top,.dside){view-transition-name:none}
+
+  /* vào trang: các khối trồi lên lần lượt */
+  html.vao :is(.pg,.wrap,.dmain)>:not(.pg,.k-save,.dtop,script,dialog){animation:k-troi .42s var(--ease-out) backwards}
+  html.vao :is(.pg,.wrap,.dmain)>:nth-child(2){animation-delay:.04s}
+  html.vao :is(.pg,.wrap,.dmain)>:nth-child(3){animation-delay:.08s}
+  html.vao :is(.pg,.wrap,.dmain)>:nth-child(n+4){animation-delay:.12s}
+  html.vao :is(.k-tbl tbody tr,.k-menu nav>*,.panel>.pr,.dlist>.dpr):nth-child(-n+10){animation:k-dong .34s var(--ease-out) backwards;animation-delay:calc(.05s + var(--i,0)*.028s)}
+  html.vao :is(.k-tbl tbody tr,.k-menu nav>*,.panel>.pr,.dlist>.dpr):nth-child(2){--i:1}
+  html.vao :is(.k-tbl tbody tr,.k-menu nav>*,.panel>.pr,.dlist>.dpr):nth-child(3){--i:2}
+  html.vao :is(.k-tbl tbody tr,.k-menu nav>*,.panel>.pr,.dlist>.dpr):nth-child(4){--i:3}
+  html.vao :is(.k-tbl tbody tr,.k-menu nav>*,.panel>.pr,.dlist>.dpr):nth-child(5){--i:4}
+  html.vao :is(.k-tbl tbody tr,.k-menu nav>*,.panel>.pr,.dlist>.dpr):nth-child(6){--i:5}
+  html.vao :is(.k-tbl tbody tr,.k-menu nav>*,.panel>.pr,.dlist>.dpr):nth-child(7){--i:6}
+  html.vao :is(.k-tbl tbody tr,.k-menu nav>*,.panel>.pr,.dlist>.dpr):nth-child(n+8){--i:7}
+  html.vao i.rl{animation:k-cot .6s var(--ease-out) .1s backwards;transform-origin:bottom}
+
+  /* đang tải */
+  .k-tai{animation:k-tai 6s cubic-bezier(.1,.7,.2,1) both}
+  .btn.dang-gui::after{animation:k-xoay .7s linear infinite}
+
+  /* bấm: lún nhẹ rồi nảy lại */
+  .btn{transition:background .15s,border-color .15s,transform .22s var(--ease-out)}
+  .btn:active:not(:disabled,[aria-disabled=true]){transform:scale(.96);transition-duration:.05s}
+  .hk-bell,.hk-av,.hk-bot,.k-menu nav a>.ico:first-child,.tabbar .ico{transition:transform .25s var(--ease-out)}
+  :is(.hk-bell,.hk-av,.hk-bot):active,.tabbar a:active .ico{transform:scale(.88)}
+  .k-menu nav a:not(.off):active>.ico:first-child{transform:scale(.88)}
+  /* màu mục đang chọn đổi ngay, không transition: lúc chờ trang mới Safari có thể ngừng vẽ giữa chừng */
+  .tabbar a.vua-bam .ico{animation:k-nay .36s var(--ease-out)}
+
+  /* hộp thoại */
+  dialog[open]{animation:k-bat .24s var(--ease-out) backwards}
+  dialog[open]::backdrop{animation:k-hien .2s ease-out backwards}
+  dialog[open].dong{animation:k-bat2 .17s ease-in forwards;pointer-events:none}
+  dialog[open].dong::backdrop{animation:k-hien2 .17s ease-in forwards}
+  .gan[open] .gan-box{animation:none}
+  @media (max-width:600px){
+    dialog:is(.hp-dlg,.gan)[open]{animation:k-truot .34s var(--ease-out) backwards}
+    dialog:is(.hp-dlg,.gan)[open].dong{animation:k-xuong .17s ease-in forwards}
+  }
+
+  /* menu ⋯, ô sổ xuống, menu Khác, khung bot / chuông / tài khoản */
+  .k-pop.mo,.tmore[open]>.tmenu,.hk-pop:not([hidden]){animation:k-bung .2s var(--ease-out) backwards;transform-origin:top right}
+  .tmore[open]>.tmenu{transform-origin:top left}
+  .k-pop.dong,.hk-pop.dong{animation:k-bung2 .11s ease-in forwards;pointer-events:none}
+  .hk-pop.dong{animation-duration:.17s}
+  .cb-panel:not([hidden]){animation:k-hien .14s ease-out backwards}
+  @media (max-width:860px){
+    .hk-pop:not([hidden]){animation:k-truot .34s var(--ease-out) backwards}
+    .hk-pop.dong:not([hidden]){animation:k-xuong .17s ease-in forwards}
+    .hk-shade{display:block;position:fixed;inset:0;z-index:90;background:rgb(15 15 20/.4);opacity:0;visibility:hidden;transition:opacity .2s,visibility .2s}
+    html.hk-open .hk-shade{opacity:1;visibility:visible}
+  }
+
+  /* gập/mở, thanh Lưu, kéo thả, thông báo nhỏ */
+  details.vua-mo[open]>:not(summary),.vua-mo:not(details,[hidden]){animation:k-mo .28s var(--ease-out) backwards}
+  .k-save.on{animation:k-luu .3s var(--ease-out) backwards}
+  .sx-list>li,[data-sort]>[data-id]{transition:background .15s,box-shadow .2s}
+  .k-toast{transition:opacity .2s,transform .34s var(--ease-out)}
+}
+@keyframes k-hien{from{opacity:0}}
+@keyframes k-hien2{to{opacity:0}}
+@keyframes k-troi{from{transform:translateY(14px)}}
+@keyframes k-dong{from{opacity:0;transform:translateY(10px)}}
+@keyframes k-cot{from{transform:scaleY(0)}}
+@keyframes k-mo{from{opacity:0;transform:translateY(-6px)}}
+@keyframes k-bat{from{opacity:0;transform:translateY(10px) scale(.97)}}
+@keyframes k-bat2{to{opacity:0;transform:translateY(8px) scale(.98)}}
+@keyframes k-truot{from{transform:translateY(100%)}}
+@keyframes k-xuong{to{transform:translateY(100%)}}
+@keyframes k-bung{from{opacity:0;transform:translateY(-6px) scale(.95)}}
+@keyframes k-bung2{to{opacity:0;transform:translateY(-4px) scale(.97)}}
+@keyframes k-luu{from{opacity:0;transform:translateY(24px)}}
+@keyframes k-nay{40%{transform:scale(1.16)}}
+@keyframes k-tai{from{transform:scaleX(0)}to{transform:scaleX(.92)}}
+@keyframes k-xoay{to{transform:rotate(1turn)}}

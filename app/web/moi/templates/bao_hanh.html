@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block pgcls %}pg pg-tab{% endblock %}
+{% block body %}
+<div class="k-head"><div><h1>Đơn hàng</h1><p>{{ n_all }} phiếu bảo hành · đổi tài khoản, hoàn tiền, từ chối</p></div></div>
+<nav class="k-tabs"><a href="{{ P }}/don-hang">Tất cả</a><a href="{{ P }}/don-hang?loc=giao-tay">Giao tay</a><a href="{{ P }}/don-hang?loc=api">API cần kiểm tra</a><a href="{{ P }}/bao-hanh" aria-current="page">Bảo hành{% if n_need %}<span class="n">{{ n_need }}</span>{% endif %}</a></nav>
+<div class="k-tool"><nav class="k-seg">{% for key, label in TABS.items() %}<a href="{{ P }}/bao-hanh{% if key or order %}?{% endif %}{% if key %}loc={{ key }}{% endif %}{% if key and order %}&amp;{% endif %}{% if order %}don={{ order.id }}{% endif %}"{% if loc == key %} aria-current="page"{% endif %}>{{ label }}{% if key == 'can-phan-hoi' and n_need %} <small>{{ n_need }}</small>{% elif key == 'cho-chuyen-khoan' and n_wait %} <small>{{ n_wait }}</small>{% endif %}</a>{% endfor %}</nav></div>
+{% if order %}
+<div class="k-note">{{ I('alert', 'ico sm') }}<span><b>Đang xem phiếu của đơn <a class="id" href="{{ P }}/don-hang/{{ order.id }}">{{ order.order_code }}</a></b>{{ order.items[0].product_name_snapshot if order.items else '' }} · <a class="lk" href="{{ P }}/bao-hanh{% if loc %}?loc={{ loc }}{% endif %}">Xem mọi phiếu</a></span></div>
+{% if open_claim %}<section class="k-panel"><div class="k-pb dl-acts"><span>Đơn đang có phiếu chưa xong · {{ pill(open_state[1], open_state[0]) }}</span><a class="btn primary" href="{{ P }}/bao-hanh/{{ open_claim.id }}">Mở phiếu</a></div></section>
+{% else %}
+<section class="k-panel"><div class="k-ph"><div><h2>Mở phiếu bảo hành cho đơn này</h2><p>Mở phiếu xong mới đổi tài khoản, hoàn tiền hoặc từ chối được</p></div></div>
+<div class="k-pb"><form class="k-form" method="post" action="{{ P }}/bao-hanh"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="order_id" value="{{ order.id }}">
+  {% if sold|length > 1 %}<div class="k-field wide"><label for="bh-tk">Tài khoản cần bảo hành</label><select id="bh-tk" name="inventory_item_id" aria-label="Tài khoản cần bảo hành">{% for s in sold %}<option value="{{ s.id }}">Tài khoản {{ loop.index }} · {{ s.text }}</option>{% endfor %}</select></div>{% endif %}
+  <div class="k-field wide"><label for="bh-ly">Lý do khách báo</label><textarea class="k-in" id="bh-ly" name="reason" rows="3" minlength="5" maxlength="2000" required placeholder="Ví dụ: tài khoản không đăng nhập được"></textarea></div>
+  <div><button class="btn primary" type="submit">Mở phiếu</button></div>
+</form></div></section>
+{% endif %}
+{% endif %}
+<section class="k-panel">
+{% if rows %}
+<table class="k-tbl few"><thead><tr><th>Đơn</th><th>Khách</th><th class="hide-m">Lý do</th><th>Trạng thái</th></tr></thead><tbody>
+{% for r in rows %}{% set c = r.c %}{% set o = r.o %}<tr><td><a class="id" href="{{ P }}/bao-hanh/{{ c.id }}">{{ o.order_code }}</a><small>{{ o.items[0].product_name_snapshot if o.items else '—' }} · {{ c.created_at|dt }}</small></td>
+<td data-l="Khách"><b>{{ o.user.first_name or 'Khách Telegram' }}</b><small>{{ '@' ~ o.user.telegram_username if o.user.telegram_username else 'ID ' ~ o.user.telegram_user_id }}</small></td>
+<td class="hide-m bh-ly" data-l="Lý do">{{ c.reason|truncate(90) }}</td>
+<td data-l="Trạng thái">{{ pill(r.state[1], r.state[0]) }}</td></tr>
+{% endfor %}</tbody></table>
+<div class="k-foot"><span>Hiển thị {{ rows|length }} / {{ total }} phiếu</span>{% if more %}<a class="btn" href="{{ P }}/bao-hanh?{{ more }}">Xem thêm</a>{% endif %}</div>
+{% else %}
+<div class="k-empty">{{ I('check') }}<b>{% if loc == 'can-phan-hoi' %}Không có phiếu nào cần phản hồi{% elif loc == 'cho-chuyen-khoan' %}Không có phiếu chờ chuyển khoản{% elif order %}Đơn này chưa có phiếu bảo hành{% else %}Chưa có phiếu bảo hành{% endif %}</b><span class="muted">Khách báo lỗi trong bot, hoặc bạn mở phiếu từ trang chi tiết đơn.</span></div>
+{% endif %}
+</section>
+{% endblock %}

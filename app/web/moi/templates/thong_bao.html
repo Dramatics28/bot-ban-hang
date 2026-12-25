@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block pgcls %}pg pg-tab{% endblock %}
+{% macro hidden() %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endmacro %}
+{% block body %}
+<div class="k-head"><div><h1>Thông báo</h1><p>Chỉ quản trị thấy · đơn mới, thanh toán, cảnh báo vận hành</p></div></div>
+{% set tab = 'noi-bo' %}{% include "_thong_bao_tabs.html" %}
+<form class="k-tool" method="get" action="{{ P }}/thong-bao"><input type="hidden" name="nhom" value="{{ group }}">
+  <nav class="k-seg">{% for key, label in GROUPS.items() %}<a href="{{ P }}/thong-bao?nhom={{ key }}"{% if key == group %} aria-current="page"{% endif %}>{{ label }}{% if n_unread[key] %} <small>{{ n_unread[key] }}</small>{% endif %}</a>{% endfor %}</nav>
+  <select name="loc" aria-label="Đã đọc hay chưa" onchange="this.form.submit()"><option value="">Cả đã đọc</option><option value="chua-doc"{% if loc %} selected{% endif %}>Chỉ chưa đọc</option></select>
+  {% if bot_list|length > 1 %}<select name="bot" aria-label="Lọc theo bot" onchange="this.form.submit()"><option value="">Mọi bot</option>{% for b in bot_list %}<option value="{{ b.id }}"{% if bot_id == b.id %} selected{% endif %}>{{ b.display_name }}</option>{% endfor %}</select>{% endif %}
+</form>
+<form class="k-panel" id="tb-f" method="post" action="{{ P }}/thong-bao/xoa">{{ hidden() }}<input type="hidden" name="group" value="{{ group }}">
+<div class="k-ph"><div><h2>{{ GROUPS[group] }}</h2><p>{{ rows|length }} thông báo{{ ' chưa đọc' if loc }}{% if rows|length == 200 %} mới nhất{% endif %}{% if n_unread[group] and not loc %} · {{ n_unread[group] }} chưa đọc{% endif %}</p></div>
+  {% if rows %}<div class="acts">{% if n_unread[group] %}<button class="btn sm" type="submit" formaction="{{ P }}/thong-bao/doc-nhom">Đọc hết nhóm này</button>{% endif %}
+  <button class="btn sm" type="submit" data-xn="Xoá thông báo đã chọn?" data-xn-b="Các thông báo đã đánh dấu sẽ mất khỏi danh sách. Đơn hàng và tiền không bị ảnh hưởng." data-xn-ok="Xoá đã chọn">Xoá đã chọn</button>
+  <button class="btn sm danger" type="submit" formaction="{{ P }}/thong-bao/xoa-nhom" data-xn="Xoá cả nhóm {{ GROUPS[group] }}?" data-xn-b="Xoá mọi thông báo trong nhóm này, kể cả chưa đọc. Không lấy lại được. Đơn hàng và tiền không bị ảnh hưởng." data-xn-ok="Xoá cả nhóm">Xoá cả nhóm</button></div>{% endif %}</div>
+{% if rows %}<table class="k-tbl few"><thead><tr><th><label class="tbn-it"><input class="tbn-ck" type="checkbox" data-all aria-label="Chọn tất cả thông báo trên trang"><span>Nội dung</span></label></th><th>Bot</th><th>Loại</th><th>Lúc</th></tr></thead><tbody>
+{% for r in rows %}{% set n = r.n %}<tr><td><div class="tbn-it"><input class="tbn-ck" type="checkbox" name="notification_ids" value="{{ n.id }}" aria-label="Chọn {{ n.title }}"><span>{% if r.href %}<a href="{{ r.href }}"><b>{{ n.title }}</b></a>{% else %}<b>{{ n.title }}</b>{% endif %}{% set lines = r.text.splitlines() %}<small class="bh-ly">{{ lines[:3]|join('\n') }}</small>{% if lines|length > 3 %}<details class="tbn-more"><summary>Xem thêm {{ lines|length - 3 }} dòng</summary><small class="bh-ly">{{ lines[3:]|join('\n') }}</small></details>{% endif %}</span></div></td>
+<td data-l="Bot">{{ r.bot }}</td>
+<td data-l="Loại">{{ pill(r.tone, r.cat) }}</td>
+<td data-l="Lúc">{{ r.ago }}{% if not n.is_read %}<small class="tbn-new">Chưa đọc</small>{% endif %}</td></tr>
+{% endfor %}</tbody></table>
+{% else %}<div class="k-empty">{{ I('bell') }}<b>{{ 'Không có thông báo chưa đọc trong nhóm này' if loc else 'Nhóm này chưa có thông báo' }}</b></div>{% endif %}
+</form>
+<script>(function(){var a=document.querySelector('[data-all]');if(a)a.addEventListener('change',function(){document.querySelectorAll('#tb-f [name=notification_ids]').forEach(function(c){c.checked=a.checked})})})()</script>
+{% endblock %}

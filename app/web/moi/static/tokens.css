@@ -1,0 +1,140 @@
+/* =========================================================
+   BIẾN GIAO DIỆN DÙNG CHUNG — web quản trị bot + Telegram Panel
+   Màu, chữ, khoảng cách, bo góc, bóng đổ chỉ khai báo ở đây.
+   Trang PHP (Telegram Panel) nạp file này + fonts.css là ăn theo.
+   <html data-theme="a|b|c|d"> chọn bản; data-palette="xanh|tim|ngoc|cam|toi" chọn bộ màu.
+   Quy tắc tương phản (kiểm bằng kiem_mau.py):
+     chữ ≥ 4.5:1 trên mọi nền nó nằm; --edge (viền khối, ô nhập) ≥ 3:1 so với nền trang và nền khối.
+   ========================================================= */
+
+:root {
+  --sp-1: 4px;  --sp-2: 8px;  --sp-3: 12px; --sp-4: 16px;
+  --sp-5: 20px; --sp-6: 24px; --sp-8: 32px; --sp-10: 40px; --sp-12: 48px;
+  --fs-xs: 12px; --fs-sm: 13px; --fs-md: 15px; --fs-lg: 17px;
+  --fs-xl: 22px; --fs-2xl: 28px; --fs-3xl: 40px; --fs-4xl: 56px;
+  --lh-tight: 1.15; --lh-body: 1.5;
+  --tap: 44px; --control-h: 40px;
+  --r-sm: 8px; --r-md: 12px; --r-lg: 16px; --r-pill: 999px;
+  --ease-out: cubic-bezier(.16, 1, .3, 1);
+  --mono: "IBM Plex Mono", ui-monospace, monospace;
+
+  /* Trạng thái */
+  --ok: #08703d;   --ok-bg: #e4f4ea;
+  --warn: #964a06; --warn-bg: #fcefdc;
+  --bad: #b3261b;  --bad-bg: #fce9e7;
+  --idle: #4b5565; --idle-bg: #eceef2;
+}
+
+/* ---------- A: làm mới trên nền cũ ---------- */
+[data-theme="a"] {
+  --font: "Be Vietnam Pro", system-ui, sans-serif;
+  --canvas: #f2f4f7; --surface: #ffffff; --surface-2: #f7f8fa;
+  --line: #e2e6ec; --line-strong: #c9d0da; --edge: #858d9b;
+  --ink: #0f1728; --ink-2: #3a4458; --muted: #5a6476;
+  --accent: #2459e0; --accent-ink: #ffffff; --accent-soft: #e8eefc; --link: #2459e0;
+  --nav-bg: #0d1424; --nav-ink: #c3cad7; --nav-ink-strong: #ffffff; --nav-active: #1c2840;
+  --chart: #2459e0; --chart-dim: #d5def0;
+  --shadow-1: 0 1px 2px rgba(15,23,40,.06); --shadow-pop: 0 12px 32px rgba(15,23,40,.16);
+}
+
+/* ---------- B: hiện đại, khối mực + điểm nhấn ---------- */
+[data-theme="b"] {
+  --font: "Plus Jakarta Sans", system-ui, sans-serif;
+  --canvas: #f3f2ee; --surface: #ffffff; --surface-2: #f8f7f4;
+  --line: #e4e2db; --line-strong: #cfccc2; --edge: #8b887e;
+  --ink: #15161a; --ink-2: #3b3d45; --muted: #5d5f68;
+  --solid: #15161a; --on-solid: #ffffff; --solid-accent: #cdf54a;
+  --accent: var(--solid); --accent-ink: var(--on-solid); --accent-soft: #ecebe6; --link: #2f4fd8;
+  --hero-bg: #16171b; --hero-ink: #f4f3ee; --hero-muted: #a9abb3; --hero-line: #3a3c43;
+  --chart: #cdf54a; --chart-dim: #3a3c43;
+  --shadow-1: 0 1px 2px rgba(20,20,26,.05); --shadow-pop: 0 16px 40px rgba(20,20,26,.18);
+}
+
+/* ---------- C: sổ cái ---------- */
+[data-theme="c"] {
+  --font: "IBM Plex Sans", system-ui, sans-serif;
+  --canvas: #fbfaf7; --surface: #ffffff; --surface-2: #f4f2ec;
+  --line: #e6e2d8; --line-strong: #cbc5b6; --edge: #8c877b;
+  --ink: #141413; --ink-2: #3d3c38; --muted: #64615a;
+  --accent: #141413; --accent-ink: #ffffff; --accent-soft: #f1eee6; --link: #141413;
+  --signal: #c8460b; --signal-soft: #fdeee4;
+  --shadow-1: none; --shadow-pop: 0 10px 30px rgba(20,20,19,.14);
+  --r-lg: 6px; --r-md: 6px; --r-sm: 4px;
+}
+
+/* ---------- D: ô ghép thân thiện ---------- */
+[data-theme="d"] {
+  --font: "Nunito", system-ui, sans-serif;
+  --canvas: #eceff6; --surface: #ffffff; --surface-2: #f5f6fa;
+  --line: #e2e5ee; --line-strong: #c9cedc; --edge: #7e8498;
+  --ink: #1b1d29; --ink-2: #3c3f52; --muted: #5c6278;
+  --accent: #4f4fe0; --accent-ink: #ffffff; --accent-soft: #ebebfe; --link: #4646d6;
+  --mint: #d8f5e6;  --mint-ink: #0b5534;
+  --peach: #ffe4d4; --peach-ink: #853709;
+  --sky: #dbe9ff;   --sky-ink: #1d47a3;
+  --lemon: #fff3c4; --lemon-ink: #6e5100;
+  --lilac: #ebe4ff; --lilac-ink: #4a2ea3;
+  --rose: #ffdfe3;  --rose-ink: #96192a;
+  --shadow-1: 0 1px 2px rgba(27,29,41,.04), 0 6px 20px rgba(27,29,41,.06); --shadow-pop: 0 16px 40px rgba(27,29,41,.16);
+  --r-lg: 22px; --r-md: 16px; --r-sm: 12px;
+}
+
+/* =========== BỘ MÀU (đặt sau cùng để đè lên mọi bản) ===========
+   Một bộ đặt cùng lúc tên biến của mọi bản: --accent (nút chính), --solid/--hero (B),
+   --nav-bg/--chart (A), --signal (C). Bản nào không dùng tên nào thì bỏ qua. */
+[data-palette="xanh"] {
+  --canvas:#f2f5fb; --surface:#ffffff; --surface-2:#f6f8fc; --line:#dfe5ef; --line-strong:#c6cfdd; --edge:#7f8ba0;
+  --ink:#0f1b33; --ink-2:#33415c; --muted:#56627b;
+  --accent:#1d4fd8; --accent-ink:#ffffff; --accent-soft:#e6edfb; --link:#1d4fd8;
+  --solid:#1d4fd8; --on-solid:#ffffff; --solid-accent:#ffffff;
+  --hero-bg:#1a46c4; --hero-ink:#ffffff; --hero-muted:#d3defc; --hero-line:#4a6fd6;
+  --chart:#1d4fd8; --chart-dim:#d6e0f6; --nav-bg:#0b1a3d; --nav-active:#173068;
+  --signal:#1d4fd8;
+}
+[data-theme="b"][data-palette="xanh"] { --chart:#ffffff; --chart-dim:#4a6fd6; }
+[data-palette="tim"] {
+  --canvas:#f5f3fa; --surface:#ffffff; --surface-2:#f9f8fc; --line:#e5e0ef; --line-strong:#cdc5de; --edge:#8a809e;
+  --ink:#1c1430; --ink-2:#3e3456; --muted:#625979;
+  --accent:#5b2fd6; --accent-ink:#ffffff; --accent-soft:#ede8f8; --link:#5b2fd6;
+  --solid:#5b2fd6; --on-solid:#ffffff; --solid-accent:#ffd84d;
+  --hero-bg:#24164f; --hero-ink:#f6f2ff; --hero-muted:#bcb1de; --hero-line:#43357a;
+  --chart:#5b2fd6; --chart-dim:#e0d8f5; --nav-bg:#1a1038; --nav-active:#2d1f5c;
+  --signal:#5b2fd6;
+}
+[data-theme="b"][data-palette="tim"] { --chart:#ffd84d; --chart-dim:#43357a; }
+[data-palette="ngoc"] {
+  --canvas:#eff6f3; --surface:#ffffff; --surface-2:#f5f9f7; --line:#dbe8e2; --line-strong:#bfd3ca; --edge:#7a918a;
+  --ink:#0c2520; --ink-2:#2c4a43; --muted:#516c66;
+  --accent:#0b6b57; --accent-ink:#ffffff; --accent-soft:#e1efe9; --link:#0b6b57;
+  --solid:#0b6b57; --on-solid:#ffffff; --solid-accent:#7ff0c9;
+  --hero-bg:#0a2f28; --hero-ink:#ecfbf5; --hero-muted:#9cc6ba; --hero-line:#285a4f;
+  --chart:#0b6b57; --chart-dim:#cfe5dc; --nav-bg:#08231e; --nav-active:#123d34;
+  --signal:#0b6b57;
+}
+[data-theme="b"][data-palette="ngoc"] { --chart:#5fe3b8; --chart-dim:#285a4f; }
+[data-palette="cam"] {
+  --canvas:#faf4ec; --surface:#ffffff; --surface-2:#fcf8f3; --line:#ede2d3; --line-strong:#dccab3; --edge:#968470;
+  --ink:#2a1a0f; --ink-2:#4c3726; --muted:#735b49;
+  --accent:#b23a09; --accent-ink:#ffffff; --accent-soft:#f6e9d9; --link:#b23a09;
+  --solid:#b23a09; --on-solid:#ffffff; --solid-accent:#ffe4c2;
+  --hero-bg:#2c1b10; --hero-ink:#fff5ea; --hero-muted:#d1b7a0; --hero-line:#5a3f2c;
+  --chart:#b23a09; --chart-dim:#f0dcc6; --nav-bg:#24160d; --nav-active:#3d2717;
+  --signal:#b23a09;
+}
+[data-theme="b"][data-palette="cam"] { --chart:#ffa64d; --chart-dim:#5a3f2c; }
+[data-palette="toi"] {
+  color-scheme: dark;
+  --canvas:#0e1014; --surface:#181b21; --surface-2:#1f232a; --line:#2b3039; --line-strong:#3b414c; --edge:#6c7482;
+  --ink:#eceef2; --ink-2:#c9cdd4; --muted:#9ea4af;
+  --accent:#cdf54a; --accent-ink:#0e1014; --accent-soft:#262b22; --link:#a9c4ff;
+  --solid:#cdf54a; --on-solid:#0e1014; --solid-accent:#0e1014;
+  --hero-bg:#1f232a; --hero-ink:#f2f3f5; --hero-muted:#a7adb7; --hero-line:#3b414c;
+  --chart:#cdf54a; --chart-dim:#3b414c; --nav-bg:#090b0e; --nav-active:#1f232a;
+  --signal:#cdf54a; --signal-soft:#262b22;
+  --ok:#5ee08f; --ok-bg:#12291c; --warn:#f6c04a; --warn-bg:#2c2210;
+  --bad:#ff8a80; --bad-bg:#331718; --idle:#b4bac4; --idle-bg:#262a32;
+  --mint:#143326; --mint-ink:#7fe6b0; --peach:#3a2416; --peach-ink:#ffb98c;
+  --sky:#16264a; --sky-ink:#9cc0ff; --lemon:#33290c; --lemon-ink:#f7d76a;
+  --lilac:#251d45; --lilac-ink:#c4b2ff; --rose:#3a1a20; --rose-ink:#ff9fab;
+  --shadow-1: 0 1px 2px rgba(0,0,0,.4); --shadow-pop: 0 16px 40px rgba(0,0,0,.55);
+}

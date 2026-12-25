@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block pgcls %}pg{% endblock %}
+{% macro hidden() %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endmacro %}
+{% block body %}
+<div class="k-head"><div><a class="k-back" href="{{ P }}/san-pham/{{ p.id }}">{{ I('right', 'ico sm') }}Sửa sản phẩm</a><h1>Kho · {{ p.name }}</h1><p>{{ category.name if category else 'Chưa có danh mục' }} · {{ 'Giao tự động' if auto else 'Không giao từ kho' }}</p></div>
+  <div class="acts"><a class="btn" href="{{ P }}/kho">Tất cả kho</a></div></div>
+<div class="k-grid2"><div>
+<section class="k-panel"><div class="k-ph"><div><h2>Trong kho</h2><p>{{ n_left }} còn · {{ n_sold }} đã bán{% if n_total > rows|length %} · hiện {{ rows|length }} / {{ n_total }} dòng{% endif %}</p></div></div>
+{% if rows %}<table class="k-tbl few{{ ' rc' if rows|length <= 5 }}"><thead><tr><th>Nội dung</th><th>Nhập lúc</th><th>Trạng thái</th><th class="acts-td r"></th></tr></thead><tbody>
+{% for x in rows %}{% set i = x.i %}<tr><td><span class="k-key">{{ x.text }}</span>{% if i.cost_vnd %}<small>giá nhập {{ i.cost_vnd|vnd }}</small>{% endif %}</td>
+<td data-l="Nhập lúc"><span class="num">{{ i.created_at|dt('%d/%m/%Y') }}</span></td>
+<td data-l="Trạng thái">{{ pill(x.st[0], x.st[1]) }}</td>
+<td class="acts-td r"><div class="acts">{% if i.status.value in ('AVAILABLE', 'DISABLED') %}<a class="btn" href="{{ P }}/kho/dong/{{ i.id }}">Sửa</a>{% elif i.status.value == 'SOLD' and i.sold_order_id %}<a class="btn" href="{{ P }}/don-hang/{{ i.sold_order_id }}">Xem đơn</a>{% endif %}
+{% if i.status.value != 'RESERVED' %}<form method="post" action="{{ P }}/kho/dong/{{ i.id }}/xoa" class="inl">{{ hidden() }}{% if i.status.value == 'SOLD' %}<button class="btn danger" type="submit" data-xn="Xoá nội dung {{ x.text }}?" data-xn-b="Hàng này <b>đã giao cho khách</b>. Xoá chỉ xoá nội dung trong kho, đơn và lịch sử vẫn giữ. Khách vẫn còn tin nhắn đã nhận." data-xn-ok="Xoá nội dung">Xoá</button>{% else %}<button class="btn danger" type="submit" data-xn="Xoá {{ x.text }} khỏi kho?" data-xn-b="Tài khoản <b>{{ x.text }}</b> bị xoá khỏi kho, không bán được nữa. Xoá rồi không lấy lại được." data-xn-ok="Xoá tài khoản">Xoá</button>{% endif %}</form>{% endif %}</div></td></tr>
+{% endfor %}</tbody></table>
+{% else %}<div class="k-empty">{{ I('box') }}<b>Kho trống</b></div>{% endif %}
+</section></div><div class="kho-nh">
+<section class="k-panel" id="nhap"><div class="k-ph"><div><h2>Nhập hàng</h2></div></div><div class="k-pb">
+{% if not auto %}<p class="muted">Sản phẩm này {{ 'nhận đơn và giao tay' if p.product_type.value == 'MANUAL_SERVICE' else 'giao tài khoản qua link API' }}, không bán từ kho. Muốn nhập kho thì đổi Cách giao hàng sang Giao tự động ở trang Sửa sản phẩm.</p>
+{% elif mapping and mapping.is_enabled %}<p class="muted">Sản phẩm đang tự mua từ nguồn API. Tắt Tự mua ở trang Nguồn API trước rồi mới nhập kho tay được.</p><a class="btn" href="{{ P }}/nguon-api/{{ mapping.supplier_id }}#sp-{{ p.id }}">Mở Nguồn API</a>
+{% else %}<form class="k-form" method="post" action="{{ P }}/kho/{{ p.id }}">{{ hidden() }}
+  <div class="k-field wide"><label for="f-acc">Mỗi dòng một tài khoản</label><textarea class="k-in" id="f-acc" name="payloads" rows="8" required placeholder="email|mật khẩu|ghi chú" autocomplete="off" spellcheck="false"></textarea><span class="hint">Dán nhiều dòng cùng lúc. Dòng trùng hoặc đã có trong kho sẽ bị bỏ qua.</span></div>
+  <div class="k-field wide"><label for="f-cost">Giá nhập mỗi dòng (đ) <small class="muted">(không bắt buộc)</small></label><input data-tien class="k-in money" id="f-cost" type="number" name="cost_vnd" min="0" value="{{ p.cost_price_vnd or 0 }}"><span class="hint">Để 0 nếu chưa biết</span></div>
+  <div><button class="btn primary" type="submit">{{ I('plus', 'ico sm') }}Thêm vào kho</button></div>
+</form>{% endif %}
+</div></section></div></div>
+{% endblock %}

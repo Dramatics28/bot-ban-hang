@@ -1,0 +1,90 @@
+{% macro I(n, c='ico') %}<svg class="{{ c }}" aria-hidden="true"><use href="#i-{{ n }}"/></svg>{% endmacro %}
+{% macro pill(tone, t) %}<span class="pill {{ tone }}">{{ t }}</span>{% endmacro %}
+{# ảnh trên web: emoji Premium → ảnh riêng cho web → ảnh bot → emoji thường (xem images.py) #}
+{% macro webimg(obj, kind, cls='', alt='', cat=None) %}{% set src = thumb_url(obj, kind, cat) %}{% if src %}<img class="wimg {{ cls }}" src="{{ src }}" alt="{{ alt }}" loading="lazy">{% elif obj.icon_emoji %}<span class="wimg em {{ cls }}" aria-hidden="true">{{ obj.icon_emoji }}</span>{% else %}<span class="wimg {{ cls }}" style="--h:{{ (obj.name|length * 47) % 360 }}" aria-hidden="true">{{ obj.name[:1]|upper }}</span>{% endif %}{% endmacro %}
+{% set k = prefs.kieu %}
+{% set MAIN = [
+  ('tong-quan', 'Tổng quan', 'home', P, '', 'lilac'),
+  ('don-hang', 'Đơn hàng', 'order', P ~ '/don-hang', '', 'sky'),
+  ('san-pham', 'Sản phẩm', 'box', P ~ '/san-pham', '', 'mint'),
+  ('nguon-api', 'Nguồn API', 'plug', P ~ '/nguon-api', src_badge or '', 'peach'),
+] %}
+{% set KHAC = [
+  ('khach-hang', 'Khách hàng', 'users', P ~ '/khach-hang'),
+  ('api', 'Quản lý API', 'key', P ~ '/api'),
+  ('ctv', 'CTV', 'ctv', ''),
+  ('tai-chinh', 'Tài chính', 'wallet', P ~ '/tai-chinh'),
+  ('thong-bao', 'Thông báo', 'bell', P ~ '/thong-bao'),
+  ('cai-dat', 'Cài đặt', 'gear', P ~ '/bot'),
+] %}
+{% macro cur(on) %}{% if on %} aria-current="page"{% endif %}{% endmacro %}
+{% macro find_b() %}<button class="btn icon ghost find-b" type="button" aria-label="Tìm đơn, sản phẩm, khách" aria-haspopup="dialog" aria-keyshortcuts="/ Control+K Meta+K" title="Tìm (phím /)">{{ I('search') }}</button>{% endmacro %}
+{% macro hk() %}
+<div class="hk">
+  <div class="hk-w"><button type="button" class="hk-bot" data-hk="hk-bot" aria-expanded="false"><span class="hk-d {{ bot_head[0] }}"></span><span class="hk-bl">{{ bot_head[1] }}</span></button>
+    <div class="hk-pop" id="hk-bot" hidden role="dialog" aria-label="Trạng thái bot"><div class="hk-ph"><b>Trạng thái bot</b></div>
+      {% for b in bots %}<div class="hk-bt"><span class="hk-d {{ b.tone }}"></span><span class="hk-tx"><b>{{ b.name }}</b><small>{{ b.sub }} · {{ b.last }}</small></span>{{ pill(b.tone, b.label) }}</div>{% else %}<p class="hk-lb">Chưa có bot nào</p>{% endfor %}
+      <p class="hk-lb">Nguồn hàng</p><a class="hk-bt hk-src" href="{{ P }}/nguon-api"><span class="hk-d {{ 'warn' if src_badge else 'ok' }}"></span><span class="hk-tx"><b>Nguồn API</b><small>{% if src_badge %}{% if src_empty %}{{ src_empty }} hết tiền{% endif %}{% if src_empty and src_low %} · {% endif %}{% if src_low %}{{ src_low }} sắp hết tiền{% endif %}{% else %}Đủ tiền{% endif %} · dùng chung cho mọi bot</small></span></a>
+      <a class="hk-all" href="{{ P }}/bot">Bot của tôi</a></div></div>
+  <div class="hk-w"><button type="button" class="hk-bell" data-hk="hk-bell" aria-expanded="false" aria-label="Thông báo{% if unread %}, {{ unread }} chưa đọc{% endif %}">{{ I('bell') }}{% if unread %}<span class="hk-n">{{ unread }}</span>{% endif %}</button>
+    <div class="hk-pop hk-noti" id="hk-bell" hidden role="dialog" aria-label="Thông báo"><div class="hk-ph"><b>Thông báo</b>{% if unread %}<form method="post" action="{{ P }}/thong-bao/doc-het" class="inl"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ path }}"><button type="submit" class="hk-read">Đánh dấu đã đọc hết</button></form>{% endif %}</div>
+      <div class="hk-list">{% for t in bell %}<a class="hk-it new" href="{{ t.href }}"><span class="hk-ic {{ t.tone }}">{{ I('check' if t.tone == 'ok' else 'alert', 'ico sm') }}</span><span class="hk-tx"><b>{{ t.title }}</b><small>{{ t.text }}</small></span><time>{{ t.ago }}</time></a>{% else %}<p class="hk-lb">Không có thông báo chưa đọc</p>{% endfor %}</div>
+      <a class="hk-all" href="{{ P }}/thong-bao">Xem tất cả</a></div></div>
+  <div class="hk-w"><button type="button" class="hk-av" data-hk="hk-me" aria-expanded="false" aria-label="Tài khoản {{ me.username }}">{% if prefs.anh %}<img class="hk-img" src="{{ P }}/anh-dai-dien?v={{ prefs.anh }}" alt="">{% else %}{{ me.username[:1]|upper }}{% endif %}{% if bot_head[0] != 'ok' %}<span class="hk-d {{ bot_head[0] }} hk-avd"></span>{% endif %}</button>
+    <div class="hk-pop hk-me" id="hk-me" hidden role="dialog" aria-label="Tài khoản"><div class="hk-ph hk-who"><span class="hk-av0">{% if prefs.anh %}<img class="hk-img" src="{{ P }}/anh-dai-dien?v={{ prefs.anh }}" alt="">{% else %}{{ me.username[:1]|upper }}{% endif %}</span><span class="hk-tx"><b>{{ me.username }}</b><small>Chủ cửa hàng · toàn quyền</small></span></div>
+      <form class="hk-anh" method="post" action="{{ P }}/anh-dai-dien" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ path }}"><label class="hk-m hk-up">{{ I('image', 'ico sm') }}{{ 'Đổi ảnh đại diện' if prefs.anh else 'Thêm ảnh đại diện' }}<input type="file" name="anh" accept="image/jpeg,image/png,image/webp" data-anh aria-label="Chọn ảnh đại diện (JPG, PNG, WebP, tối đa 2 MB)"></label>{% if prefs.anh %}<button type="submit" name="xoa" value="1" class="hk-m">{{ I('x', 'ico sm') }}Xoá ảnh, dùng lại chữ cái</button>{% endif %}</form><div class="hk-sep"></div>
+      <button type="button" class="hk-m hk-mbot" data-hk="hk-bot"><span class="hk-d {{ bot_head[0] }}"></span>{{ bot_head[1] }} · xem từng bot</button>
+      {% if bots %}<p class="hk-lb">Đang xem</p>
+      <form method="get" action="{{ P }}/xem"><input type="hidden" name="next" value="{{ path }}">
+        <label class="hk-r"><input type="radio" name="bot" value=""{% if not scope_bot %} checked{% endif %} onchange="this.form.submit()"><span>Tất cả bot</span></label>
+        {% for b in bots %}<label class="hk-r"><input type="radio" name="bot" value="{{ b.id }}"{% if scope_bot and scope_bot.id == b.id %} checked{% endif %} onchange="this.form.submit()"><span>{{ b.name }}</span></label>{% endfor %}
+      </form>{% endif %}<div class="hk-sep"></div>
+      <a class="hk-m" href="{{ P }}/giao-dien">{{ I('sliders', 'ico sm') }}Giao diện</a><a class="hk-m" href="{{ P }}/nhan-vien">{{ I('users', 'ico sm') }}Admin &amp; nhân viên</a>
+      <a class="hk-m cu" href="/admin-cu">{{ I('home', 'ico sm') }}Web cũ</a>
+      <form method="post" action="{{ P }}/dang-xuat"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit" class="hk-m">{{ I('logout', 'ico sm') }}Đăng xuất</button></form></div></div>
+</div>
+{% endmacro %}
+<!DOCTYPE html>
+<html lang="vi" data-theme="{{ k }}"{% if prefs.mau %} data-palette="{{ prefs.mau }}"{% endif %}{% if prefs.bo %} data-bo="{{ prefs.bo }}"{% endif %}{% if prefs.co %} data-co="{{ prefs.co }}"{% endif %}>
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="/favicon.ico?v=3" sizes="48x48"><link rel="icon" type="image/svg+xml" href="{{ P }}/tep/favicon.svg?v={{ V }}"><link rel="apple-touch-icon" href="/apple-touch-icon.png?v=3"><link rel="manifest" href="{{ P }}/tep/manifest.json?v={{ V }}"><meta name="theme-color" content="#0b6b57">
+<title>{{ title }} · Quản trị</title>
+<link rel="stylesheet" href="{{ P }}/tep/fonts.css?v={{ V }}"><link rel="stylesheet" href="{{ P }}/tep/tokens.css?v={{ V }}"><link rel="stylesheet" href="{{ P }}/tep/base.css?v={{ V }}">
+<link rel="stylesheet" href="{{ P }}/tep/kit.css?v={{ V }}"><link rel="stylesheet" href="{{ P }}/tep/{{ k }}.css?v={{ V }}"><link rel="stylesheet" href="{{ P }}/tep/moi.css?v={{ V }}">
+</head>
+<body>
+<script src="{{ P }}/tep/icons.js?v={{ V }}"></script>
+{% set sec = section|default('') %}
+{% macro by() %}<p class="by"><a href="https://t.me/appstoreviet" target="_blank" rel="noopener">By Asv</a></p>{% endmacro %}
+{% set in_khac = sec in ('khach-hang', 'api', 'ctv', 'tai-chinh', 'thong-bao', 'cai-dat') %}
+{% if k == 'd' %}
+<div class="dapp">
+  <aside class="dside"><div class="dlogo"><span>{{ I('logo', 'ico sm') }}</span>{{ shop_name }}</div>
+    <div class="dscroll"><nav class="dnav" aria-label="Bán hàng">{% for key, t, ic, h, n, bub in MAIN %}<a href="{{ h }}"{{ cur(sec == key) }} title="{{ t }}"><span class="bub {{ bub }}">{{ I(ic, 'ico sm') }}</span>{{ t }}{% if n %}<span class="n">{{ n }}</span>{% endif %}{% if key == 'dang-nhom' %}{{ I('ext', 'ico sm ex') }}{% endif %}</a>{% endfor %}</nav>
+    <p class="dgrp" aria-hidden="true">Quản lý</p><nav class="dnav sm" aria-label="Quản lý">{% for key, t, ic, h in KHAC %}<a{% if h %} href="{{ h }}"{{ cur(sec == key) }}{% else %} class="off" aria-disabled="true"{% endif %} title="{{ t }}{% if not h %} (beta, chưa mở){% elif h.startswith('/admin/') %} (web cũ){% endif %}"><span class="bub plain">{{ I(ic, 'ico sm') }}</span>{{ t }}{% if not h %} <span class="beta">Beta</span>{% endif %}</a>{% endfor %}</nav></div>
+  </aside>
+  <main class="dmain"><div class="dtop">{{ find_b() }}{{ hk() }}</div>{% block bare_d %}<div class="{% block pgcls %}pg{% endblock %}">{% block body %}{% endblock %}</div>{% endblock %}{{ by() }}</main>
+</div>
+{% else %}
+<header class="top"><div class="top-in">
+  <a class="logo" href="{{ P }}"><span class="logo-mark">{{ I('logo', 'ico sm') }}</span>{{ shop_name }}</a>
+  <nav class="tnav">{% for key, t, ic, h, n, bub in MAIN %}<a href="{{ h }}"{{ cur(sec == key) }}>{{ t }}{% if n %} <span class="n">{{ n }}</span>{% endif %}{% if key == 'dang-nhom' %} {{ I('ext', 'ico sm') }}{% endif %}</a>{% endfor %}<details class="tmore"><summary{% if in_khac %} class="on"{% endif %}>Khác {{ I('down', 'ico sm chev') }}</summary><div class="tmenu">{% for key, t, ic, h in KHAC %}<a{% if h %} href="{{ h }}"{{ cur(sec == key) }}{% else %} class="off" aria-disabled="true"{% endif %}{% if h.startswith('/admin/') %} class="cu" title="Mở ở web cũ"{% endif %}>{{ I(ic, 'ico sm') }}{{ t }}{% if not h %} <span class="beta">Beta</span>{% endif %}</a>{% endfor %}</div></details></nav>
+  {{ find_b() }}
+  {{ hk() }}
+</div></header>
+<main class="wrap">{% block bare_b %}<div class="{{ self.pgcls() }}">{{ self.body() }}</div>{% endblock %}{{ by() }}</main>
+{% endif %}
+<nav class="tabbar">{% for key, t, ic, h, n in [('tong-quan', 'Tổng quan', 'home', P, ''), ('don-hang', 'Đơn hàng', 'order', P ~ '/don-hang', ''), ('san-pham', 'Sản phẩm', 'box', P ~ '/san-pham', ''), ('nguon-api', 'Nguồn API', 'plug', P ~ '/nguon-api', src_badge or ''), ('menu', 'Menu', 'menu', P ~ '/menu', '')] %}<a href="{{ h }}"{{ cur(sec == key or (key == 'menu' and (in_khac or sec == 'menu'))) }}>{{ I(ic) }}{{ t }}{% if n %}<span class="dot">{{ n }}</span>{% endif %}</a>{% endfor %}</nav>
+<dialog class="tim" id="tim" aria-label="Tìm nhanh" data-url="{{ P }}/tim" data-base="{{ P }}"><div class="tim-box">
+  <div class="tim-bar"><svg class="ico" aria-hidden="true"><use href="#i-search"/></svg>
+  <input id="tim-q" type="text" enterkeyhint="search" autocomplete="off" spellcheck="false" placeholder="Mã đơn, khách, sản phẩm…" aria-label="Tìm đơn, khách, sản phẩm" role="combobox" aria-expanded="true" aria-controls="tim-list" aria-autocomplete="list">
+  <button type="button" class="tim-x" aria-label="Đóng"><span class="kb">Esc</span><span class="tc">Đóng</span></button></div>
+  <div class="tim-list" id="tim-list" role="listbox" aria-label="Kết quả"></div>
+  <div class="tim-foot"><span><kbd>↑</kbd><kbd>↓</kbd> chọn</span><span><kbd>Enter</kbd> mở</span><span><kbd>Esc</kbd> đóng</span></div>
+</div></dialog>
+{% block dialogs %}{% endblock %}
+<script src="{{ P }}/tep/combobox.js?v={{ V }}"></script><script src="{{ P }}/tep/pe-ed.js?v={{ V }}"></script><script src="{{ P }}/tep/moi.js?v={{ V }}"></script><script src="{{ P }}/tep/tien.js?v={{ V }}"></script><script src="{{ P }}/tep/xn.js?v={{ V }}"></script><script src="{{ P }}/tep/tim.js?v={{ V }}"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

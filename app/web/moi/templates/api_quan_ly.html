@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% macro hidden() %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endmacro %}
+{% block body %}
+<style>/* điện thoại: URL/key dài không được kéo rộng trang */
+.apiq .k-grid2>*{min-width:0}
+.apiq .k-kv dd,.apiq .k-key{overflow-wrap:anywhere;word-break:break-all}
+.apiq .kr{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;margin:2px 0}
+@media (max-width:700px){.apiq .k-kv{grid-template-columns:1fr}.apiq .k-kv dt{border-bottom:0;padding-bottom:0}.apiq .k-kv dd{text-align:left}
+  .apiq .k-tbl tr{grid-template-columns:minmax(0,1fr)}.apiq .k-tbl td.r{text-align:left;display:flex;flex-wrap:wrap;gap:8px}.apiq .k-tbl td.r::before{display:none}}
+</style>
+<div class="apiq">
+<div class="k-head"><div><h1>Quản lý API</h1><p>API cho đại lý mua hàng bằng số dư ví · {{ rows|length }} người có quyền hoặc có key</p></div>
+  <div class="acts"><a class="btn" href="/api/docs" target="_blank" rel="noopener">Mở tài liệu API</a></div></div>
+{% if new_key %}<section class="k-panel"><div class="k-pb"><div class="k-field wide" role="status"><label for="api-new">Key mới{% if new_for %} cho {{ new_for.first_name or '' }}{% if new_for.telegram_username %} (@{{ new_for.telegram_username }}){% endif %}{% endif %}, chỉ hiện 1 lần</label>
+  <input class="k-in" id="api-new" value="{{ new_key }}" readonly style="font-family:ui-monospace,Menlo,monospace;width:100%">
+  <span class="hint">Chép gửi riêng cho người đó ngay. Rời trang là không xem lại được; mất key thì thu hồi và tạo key mới.</span></div></div></section>{% endif %}
+<div class="k-grid2"><div>
+<section class="k-panel"><div class="k-ph"><div><h2>Người dùng API</h2></div></div>
+{% if rows %}<table class="k-tbl few"><thead><tr><th>Người dùng</th><th>Key</th><th class="r"></th></tr></thead><tbody>
+{% for r in rows %}{% set u = r.u %}
+<tr><td><a class="k-who" href="{{ P }}/khach-hang/{{ u.id }}"><span class="k-av">{{ r.name[:1]|upper }}</span><div><b>{{ r.name }}</b><small>{% if u.telegram_username %}@{{ u.telegram_username }} · {% endif %}{{ u.telegram_user_id }}{% if not u.api_enabled %} · chưa được thêm{% endif %}</small></div></a></td>
+<td data-l="Key">{% for k in r.ks %}<div class="kr"><span class="k-key">{{ k.key_prefix }}…</span><small class="muted">{{ bot_names.get(k.bot_instance_id, 'bot khác') }} · {% if k.revoked_at %}đã thu hồi{% elif k.last_used_at %}dùng {{ k.last_used_at|dt }}{% else %}chưa dùng{% endif %}</small>
+  {% if not k.revoked_at %}<form method="post" action="{{ P }}/api/key/{{ k.id }}/thu-hoi">{{ hidden() }}<button class="btn danger" type="button" data-xn="Thu hồi key {{ k.key_prefix }}…?" data-xn-b="Mọi lệnh API dùng key này bị từ chối ngay." data-xn-ok="Thu hồi">Thu hồi</button></form>{% endif %}</div>{% else %}<small class="muted">Chưa có key</small>{% endfor %}</td>
+<td class="r" data-l="">
+  <form method="post" action="{{ P }}/api/{{ u.id }}/key" style="display:inline">{{ hidden() }}<input type="hidden" name="bot_id" value="{{ api_bots[0].id if api_bots else "" }}"><button class="btn" type="submit">Tạo key</button></form>
+  {% if u.api_enabled %}<form method="post" action="{{ P }}/api/{{ u.id }}/bo-quyen" style="display:inline">{{ hidden() }}<button class="btn danger" type="button" data-xn="Bỏ quyền API của {{ r.name }}?" data-xn-b="Thu hồi mọi key của người này và ẩn nút tạo key trên bot của họ (khi shop tắt tự tạo key)." data-xn-ok="Bỏ quyền">Bỏ quyền</button></form>{% endif %}
+</td></tr>{% endfor %}
+</tbody></table>
+{% else %}<div class="k-empty">{{ I('users') }}<b>Chưa có ai dùng API</b></div>{% endif %}
+</section>
+</div><div class="kh-side">
+<section class="k-panel"><div class="k-ph"><div><h2>Thêm người dùng API</h2></div></div><div class="k-pb">
+  <form class="k-form" method="post" action="{{ P }}/api/them">{{ hidden() }}
+    <div class="k-field wide"><label for="api-who">Telegram ID hoặc @username</label><input class="k-in" id="api-who" name="who" maxlength="80" required placeholder="123456789 hoặc @banbe">
+      <span class="hint">Người đó cần bấm /start với bot của shop trước.</span></div>
+    {% if api_bots|length > 1 %}<div class="k-field"><label for="api-bot">Bán theo bot</label><select id="api-bot" name="bot_id">{% for b in api_bots %}<option value="{{ b.id }}">{{ bot_names[b.id] }}</option>{% endfor %}</select></div>
+    {% elif api_bots %}<input type="hidden" name="bot_id" value="{{ api_bots[0].id }}">{% endif %}
+    <div class="k-field"><label for="api-note">Ghi chú key</label><input class="k-in" id="api-note" name="name" maxlength="80" placeholder="Ví dụ: web của Nam"></div>
+    <label class="k-check"><input type="checkbox" name="make_key" value="true" checked> Tạo key luôn (không thì họ tự tạo ở nút 🔑 API)</label>
+    <div><button class="btn primary" type="submit">Thêm</button></div>
+  </form></div></section>
+<section class="k-panel"><div class="k-ph"><div><h2>Cài đặt</h2></div></div><div class="k-pb">
+  <form method="post" action="{{ P }}/api/cai-dat">{{ hidden() }}<input type="hidden" name="self_serve" value="{{ 'false' if store.api_self_serve else 'true' }}">
+    <div class="k-toggle"><div><b>Khách nào cũng tự tạo key</b><small>{{ 'Đang bật: mọi khách bấm 🔑 API là tạo được key' if store.api_self_serve else 'Đang tắt: chỉ người được thêm ở đây mới tạo được key' }}</small></div><button type="submit" class="k-sw" role="switch" aria-checked="{{ 'true' if store.api_self_serve else 'false' }}" aria-label="Khách nào cũng tự tạo key"></button></div></form>
+  <dl class="k-kv"><dt>Tài liệu</dt><dd><a href="/api/docs" target="_blank" rel="noopener">{{ docs_url }}</a></dd><dt>Địa chỉ API</dt><dd class="k-key">{{ api_url }}</dd></dl>
+</div></section>
+</div></div>
+</div>
+{% endblock %}

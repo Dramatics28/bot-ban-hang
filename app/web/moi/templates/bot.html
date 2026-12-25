@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% from "_tg.html" import tg_preview %}
+{% block pgcls %}pg pg-tab{% endblock %}
+{% block body %}
+<div class="k-head"><div><h1>Cài đặt</h1><p>Bot, nhân viên và dọn dữ liệu</p></div><div class="acts"><a class="btn" href="{{ P }}/bot/them">{{ I('plus') }}Thêm bot</a></div></div>
+{% set tab = 'bot' %}{% include "_cai_dat_tabs.html" %}
+<section class="k-panel"><table class="k-tbl few rc"><thead><tr><th>Bot</th><th>Ngôn ngữ</th><th>Trạng thái</th><th>Nhận tiền</th><th class="acts-td r"></th></tr></thead><tbody>
+{% for b, r in bot_list %}<tr><td><div class="k-who"><span class="k-av">{{ b.display_name[:1]|upper }}</span><div><b>{{ b.display_name }}</b><small>{{ r.sub }}</small></div></div></td>
+<td data-l="Ngôn ngữ"><span class="role-tag">{{ LANGUAGE_TAGS.get(b.language, 'Khách chọn') }}</span></td>
+<td data-l="Trạng thái">{{ pill(r.tone if r.tone != 'bad' else 'bad', r.label) }}</td>
+<td data-l="Nhận tiền">{% set acc = accounts.get(b.id, []) %}{% if acc %}{{ acc|join(' · ') }}{% else %}<span class="muted">Chưa gắn tài khoản</span>{% endif %}</td>
+<td class="acts-td r"><div class="acts"><a class="btn" href="{{ P }}/bot/{{ b.id }}">Cài đặt</a></div></td></tr>
+{% else %}<tr><td colspan="5" class="muted">Chưa có bot</td></tr>{% endfor %}
+</tbody></table></section>
+
+<section class="k-panel nb-wrap" id="trang-chu-bot" aria-labelledby="nb-t"><div class="k-ph"><div><h2 id="nb-t">Trang chủ chung · áp cho mọi bot</h2><p>Cách khách thấy tin và các nút khi bấm /start. Mọi bot dùng chung trang chủ này, chỉ khác ngôn ngữ: bot English hiện bản Anh, chỗ chưa có bản Anh thì hiện bản Việt.</p></div></div>
+<div class="k-pb nb" id="nb"><div class="nb-tool"><nav class="tc-view" aria-label="Xem trước bản"><a href="{{ P }}/bot?xem=vi#trang-chu-bot"{% if view == 'vi' %} aria-current="true"{% endif %}>Xem bản Việt</a><a href="{{ P }}/bot?xem=en#trang-chu-bot"{% if view == 'en' %} aria-current="true"{% endif %}>Xem bản Anh</a></nav><a class="btn tc-go" href="#tc-pv">Xem trước ↓</a></div>
+{% if en_missing %}<p class="nb-encnt">Chưa có tin chào tiếng Anh: bot English đang hiện bản Việt.</p>{% endif %}
+<form method="post" action="{{ P }}/bot/trang-chu" id="tc-form" class="nb-grid"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="cfg" id="tc-cfg">
+<div class="tc-ed">
+  <div class="tc-sec"><h3>Tin chào</h3><div class="tc-wtool" role="toolbar" aria-label="Định dạng tin chào"><button type="button" class="btn" data-w="b"><b>B</b> In đậm</button></div>
+    <div class="k-field"><label for="tc-vi">Tin tiếng Việt</label><textarea id="tc-vi" data-pe="tg" placeholder="Tin bot gửi khi khách bấm /start">{{ home.welcome_vi }}</textarea></div>
+    <div class="k-field"><label for="tc-en">Tin tiếng Anh <span class="muted">(bot English gửi tin này · không bắt buộc)</span></label><textarea id="tc-en" data-pe="tg" placeholder="Để trống: bot English hiện bản Việt">{{ home.welcome_en }}</textarea></div>
+    <div class="tc-lf"><small>Bôi đen chữ rồi bấm <b>In đậm</b>. Bấm vào emoji bất kỳ để gán ID Premium; khách không có Premium thấy emoji thường.</small></div></div>
+  <div class="tc-sec"><h3>Bố cục nút danh mục <a class="lk tc-sx" href="{{ P }}/san-pham">Sắp xếp danh mục ↗</a></h3>
+    <ol class="tc-lay" id="tc-lay" data-layout="{{ home.layout }}"></ol>
+    <div class="tc-lf"><button type="button" class="btn" id="tc-addrow">+ Thêm kiểu hàng</button><small id="tc-str"></small></div></div>
+  <div class="tc-sec"><h3>Màu nút</h3><div class="tc-colors" id="tc-colors">
+    {% for key, name, sub in COLOR_ROWS %}<div class="tc-cr"><span class="tc-cl"><b>{{ name }}</b><small>{{ sub }}</small></span><span class="tc-sw" role="radiogroup" aria-label="Màu {{ name }} {{ sub }}">{% for c in COLORS %}<button type="button" role="radio" class="tc-c {{ c }}" data-ck="{{ key }}" data-cv="{{ c }}" aria-checked="{{ 'true' if home.colors[key] == c else 'false' }}" title="{{ COLOR_NAMES[c] }}"><span aria-hidden="true"></span>{{ COLOR_NAMES[c] }}</button>{% endfor %}</span></div>{% endfor %}
+    </div><div class="tc-lf"><button type="button" class="btn" id="tc-defcolor">Về mặc định</button><small>Telegram chỉ có 4 kiểu: xanh dương, xanh lá, đỏ, không màu.</small></div></div>
+  <div class="tc-sec"><h3>Thứ tự trên trang chủ</h3><ol class="tc-order" id="tc-order">
+    {% for part in home.order %}<li class="nb-it" data-part="{{ part }}"><span class="nb-tx"><b>{{ PART_NAMES[part] }}</b></span><span class="nb-act">{% if part == 'refresh' %}<button type="button" class="k-sw" role="switch" aria-checked="{{ 'true' if home.refresh else 'false' }}" aria-label="Hiện nút Làm mới" id="tc-refresh"></button>{% endif %}<button type="button" class="btn icon" data-mv="-1" aria-label="Đưa {{ PART_NAMES[part] }} lên">↑</button><button type="button" class="btn icon" data-mv="1" aria-label="Đưa {{ PART_NAMES[part] }} xuống">↓</button></span></li>{% endfor %}
+  </ol></div>
+  <div class="tc-sec"><h3>Nút hệ thống</h3><div class="nb-seg nb-cols" role="group" aria-label="Số nút mỗi hàng">{% for n in (1, 2) %}<button type="button" data-c="{{ n }}" aria-pressed="{{ 'true' if home.cols == n else 'false' }}">{{ n }} nút/hàng</button>{% endfor %}</div>
+    <ol class="nb-list" id="tc-btns" aria-label="Nút hệ thống">
+    {% for entry in home.buttons %}{% set info = BUTTON_INFO[entry.id] %}<li class="nb-it" data-id="{{ entry.id }}"><span class="nb-tx"><b>{{ info[0] }}</b><small>{{ info[1] }}</small>{% if entry.id == 'support' %}<input class="k-in tc-sup" id="tc-sup" value="{{ '@' ~ home.support if home.support else '' }}" placeholder="@username hỗ trợ" aria-label="Username hỗ trợ" pattern="@?[A-Za-z0-9_]{5,32}" title="Chữ, số, dấu _ (5–32 ký tự)">{% endif %}</span><span class="nb-act">{% if entry.id == 'topup' %}<span class="nb-seg nb-nap" role="group" aria-label="Nút Nạp tiền hiện ở đâu"><button type="button" data-nap="1" aria-pressed="{{ 'true' if entry.on else 'false' }}">Trang chủ</button><button type="button" data-nap="0" aria-pressed="{{ 'false' if entry.on else 'true' }}">Chỉ Tài khoản</button></span>{% else %}<button type="button" class="k-sw" role="switch" aria-checked="{{ 'true' if entry.on else 'false' }}" aria-label="Hiện nút {{ info[0] }}"></button>{% endif %}<button type="button" class="btn icon" data-mv="-1" aria-label="Đưa {{ info[0] }} lên">↑</button><button type="button" class="btn icon" data-mv="1" aria-label="Đưa {{ info[0] }} xuống">↓</button></span></li>{% endfor %}
+    </ol><p class="nb-hint">Dùng ↑ ↓ để đổi chỗ. Mời bạn bè và màn API chi tiết làm ở bước sau.</p></div>
+  <div class="pp-acts tc-save"><button type="submit" class="btn primary">Lưu Trang chủ chung</button></div>
+</div>
+{{ tg_preview(preview, 'Xem trước trên Telegram · bản ' ~ ('Anh' if view == 'en' else 'Việt') ~ ' đã lưu · danh mục thật') }}
+</form></div></section>
+{% endblock %}
+{% block scripts %}<script src="{{ P }}/tep/trang-chu.js?v={{ V }}"></script>{% endblock %}

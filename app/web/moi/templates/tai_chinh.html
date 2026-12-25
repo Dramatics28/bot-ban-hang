@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block pgcls %}pg pg-tab{% endblock %}
+{% block body %}
+<div class="k-head"><div><h1>Tài chính</h1><p>{{ 'Dữ liệu gốc từ webhook ngân hàng · giao dịch sai tiền hoặc đến trễ chờ bạn kiểm tra' if tab == 'ngan-hang' else 'Sổ ví của khách · mỗi lần cộng/trừ có số dư sau và không ghi trùng' }}</p></div></div>
+<nav class="k-tabs"><a href="{{ P }}/tai-chinh"{% if tab == 'ngan-hang' %} aria-current="page"{% endif %}>Giao dịch ngân hàng{% if n_need %}<span class="n">{{ n_need }}</span>{% endif %}</a><a href="{{ P }}/tai-chinh/vi"{% if tab == 'vi' %} aria-current="page"{% endif %}>Biến động ví</a><a href="{{ P }}/tai-chinh/thanh-toan">Cấu hình thanh toán</a></nav>
+{% if tab == 'ngan-hang' %}
+<div class="k-tool"><nav class="k-seg"><a href="{{ P }}/tai-chinh"{% if not loc %} aria-current="page"{% endif %}>Tất cả</a><a href="{{ P }}/tai-chinh?loc=can-doi-soat"{% if loc %} aria-current="page"{% endif %}>Cần đối soát{% if n_need %} <small>{{ n_need }}</small>{% endif %}</a></nav></div>
+<section class="k-panel">
+{% if rows %}<table class="k-tbl few tc-tbl"><thead><tr><th>Giao dịch</th><th class="r">Số tiền</th><th>Đối soát</th><th>Tài khoản nhận</th><th>Mã thanh toán</th></tr></thead><tbody>
+{% for r in rows %}{% set e = r.e %}<tr><td><b>{{ e.description or '—' }}</b><small>{{ e.provider_transaction_id }} · {{ e.created_at|dt }}{% if e.direction != 'IN' %} · {{ e.direction }}{% endif %}</small></td>
+<td class="r" data-l="Số tiền"><b class="num">{{ e.amount_vnd|vnd }}</b></td>
+<td data-l="Đối soát">{{ pill(r.state[0], r.state[1]) }}</td>
+<td data-l="Tài khoản nhận">{{ r.acc }}</td>
+<td data-l="Mã thanh toán">{{ e.payment_attempt.payment_code if e.payment_attempt else '—' }}</td></tr>
+{% endfor %}</tbody></table>
+<div class="k-foot"><span>{{ rows|length }} giao dịch{{ ' mới nhất' if rows|length == 200 }}</span></div>
+{% else %}<div class="k-empty">{{ I('check') }}<b>{{ 'Không có giao dịch cần đối soát' if loc else 'Chưa nhận giao dịch ngân hàng nào' }}</b></div>{% endif %}
+</section>
+{% else %}
+<section class="k-panel">
+{% if rows %}<table class="k-tbl few tc-tbl"><thead><tr><th>Khách</th><th>Loại</th><th class="r">Biến động</th><th class="r">Số dư sau</th><th>Lý do</th></tr></thead><tbody>
+{% for r in rows %}{% set l = r.l %}{% set u = r.u %}<tr><td><a href="{{ P }}/khach-hang/{{ u.id }}"><b>{{ u.first_name or u.telegram_username or u.telegram_user_id }}</b></a><small>{{ l.created_at|dt }}{% if u.telegram_username %} · @{{ u.telegram_username }}{% endif %}{% if r.ctv %} · ví CTV {{ r.ctv }}{% endif %}</small></td>
+<td data-l="Loại">{{ r.kind }}</td>
+<td class="r" data-l="Biến động"><b class="num" style="color:var({{ '--ok' if l.amount_vnd > 0 else '--ink' }})">{{ '+' if l.amount_vnd > 0 }}{{ l.amount_vnd|vnd }}</b></td>
+<td class="r" data-l="Số dư sau"><span class="num">{{ l.balance_after_vnd|vnd }}</span></td>
+<td data-l="Lý do">{{ l.reason or '—' }}</td></tr>
+{% endfor %}</tbody></table>
+<div class="k-foot"><span>{{ rows|length }} dòng{{ ' mới nhất' if rows|length == 200 }}</span></div>
+{% else %}<div class="k-empty">{{ I('wallet') }}<b>Chưa có biến động ví</b></div>{% endif %}
+</section>
+{% endif %}
+{% endblock %}

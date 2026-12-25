@@ -1,0 +1,18 @@
+{# Nội dung song ngữ: ô nào có bản tiếng Anh thì bọc phần Việt trong [data-ln-vi], phần Anh trong [data-ln-en hidden].
+   ln_bar(): nút chuyển Tiếng Việt / English; sang English thì tự dịch các ô tiếng Anh còn trống. #}
+{% macro ln_bar() %}<div class="ln-bar" data-ln-bar><div><b>Ngôn ngữ nội dung</b><small>Khách chọn tiếng Anh trên bot thấy bản English; ô English để trống thì hiện bản tiếng Việt</small></div>
+  <div class="ln-ctl"><div class="seg" role="group" aria-label="Ngôn ngữ đang sửa"><button type="button" data-ln-to="vi" aria-pressed="true">Tiếng Việt</button><button type="button" data-ln-to="en" aria-pressed="false">English</button></div>
+  <button type="button" class="btn sm" data-ln-dich hidden>Dịch lại từ tiếng Việt</button></div>
+  <small class="ln-st" role="status" aria-live="polite"></small></div>{% endmacro %}
+{% macro ln_script() %}<script>(function(){var bar=document.querySelector('[data-ln-bar]');if(!bar)return;var form=bar.closest('form'),st=bar.querySelector('.ln-st'),re=bar.querySelector('[data-ln-dich]');
+function pairs(){return [].map.call(form.querySelectorAll('[data-ln-en]'),function(en){var vi=en.parentNode.querySelector('[data-ln-vi]');return {vi:vi&&vi.querySelector('input,textarea'),en:en.querySelector('input,textarea')}}).filter(function(x){return x.vi&&x.en})}
+function setVal(el,v){var ed=el.nextElementSibling;if(ed&&ed.peSet){ed.peSet(v,'txt');ed.dispatchEvent(new Event('input',{bubbles:true}))}else{el.value=v;el.dispatchEvent(new Event('input',{bubbles:true}))}}
+function show(lang){form.querySelectorAll('[data-ln-en]').forEach(function(e){e.hidden=lang!=='en'});form.querySelectorAll('[data-ln-vi]').forEach(function(e){e.hidden=lang==='en'});
+  bar.querySelectorAll('[data-ln-to]').forEach(function(b){b.setAttribute('aria-pressed',b.dataset.lnTo===lang?'true':'false')});re.hidden=lang!=='en';form.classList.toggle('ln-en',lang==='en')}
+function dich(all){var todo=pairs().filter(function(x){return x.vi.value.trim()&&(all||!x.en.value.trim())});if(!todo.length){st.textContent='';return}
+  st.textContent='Đang dịch '+todo.length+' ô…';re.disabled=true;var csrf=form.querySelector('input[name=csrf]').value,fail=0;
+  Promise.all(todo.map(function(x){var fd=new FormData();fd.append('csrf',csrf);fd.append('text',x.vi.value);
+    return fetch('{{ P }}/dich',{method:'POST',body:fd,credentials:'same-origin'}).then(function(r){if(!r.ok)throw r;return r.json()}).then(function(j){setVal(x.en,j.text)}).catch(function(){fail++})}))
+  .then(function(){re.disabled=false;st.textContent=fail?'Chưa dịch được '+fail+' ô, bấm Dịch lại hoặc tự gõ':'Đã dịch xong, xem lại rồi bấm Lưu'})}
+bar.querySelectorAll('[data-ln-to]').forEach(function(b){b.addEventListener('click',function(){show(b.dataset.lnTo);if(b.dataset.lnTo==='en')dich(false)})});
+re.addEventListener('click',function(){dich(true)})})()</script>{% endmacro %}

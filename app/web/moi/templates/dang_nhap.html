@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="{{ prefs.kieu }}">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="/favicon.ico?v=3" sizes="48x48"><link rel="icon" type="image/svg+xml" href="{{ P }}/tep/favicon.svg?v={{ V }}"><link rel="apple-touch-icon" href="/apple-touch-icon.png?v=3"><link rel="manifest" href="{{ P }}/tep/manifest.json?v={{ V }}"><meta name="theme-color" content="#0b6b57">
+<title>Đăng nhập · Quản trị</title>
+<link rel="stylesheet" href="{{ P }}/tep/fonts.css?v={{ V }}"><link rel="stylesheet" href="{{ P }}/tep/tokens.css?v={{ V }}"><link rel="stylesheet" href="{{ P }}/tep/base.css?v={{ V }}">
+<link rel="stylesheet" href="{{ P }}/tep/kit.css?v={{ V }}"><link rel="stylesheet" href="{{ P }}/tep/{{ prefs.kieu }}.css?v={{ V }}"><link rel="stylesheet" href="{{ P }}/tep/moi.css?v={{ V }}">
+</head>
+<body>
+<script src="{{ P }}/tep/icons.js?v={{ V }}"></script>
+<div class="k-login"><form method="post" action="{{ P }}/dang-nhap">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ next }}">
+<div class="lg"><span><svg class="ico sm" aria-hidden="true"><use href="#i-logo"/></svg></span>Telegram Store</div>
+<div><h1>Đăng nhập quản trị</h1><p class="muted" style="margin-top:4px">Chủ cửa hàng, nhân viên hoặc CTV</p></div>
+{% if error %}<p class="lg-err" role="alert">{{ error }}</p>{% endif %}
+<div class="k-field"><label for="u">Tên đăng nhập</label><input id="u" name="username" class="k-in" autocomplete="username" required autofocus></div>
+<div class="k-field"><label for="p">Mật khẩu</label><input id="p" name="password" type="password" class="k-in" autocomplete="current-password" required></div>
+<button class="btn primary" type="submit">Đăng nhập</button>
+</form><p class="by"><a href="https://t.me/appstoreviet" target="_blank" rel="noopener">By Asv</a></p></div>
+</body>
+</html>

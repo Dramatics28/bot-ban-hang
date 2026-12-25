@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block pgcls %}pg pg-tab{% endblock %}
+{% macro hidden() %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endmacro %}
+{% block body %}
+<div class="k-head"><div><h1>Thông báo</h1><p>Gửi bằng đúng bot khách đang dùng · khách đã tắt nhận tin được bỏ qua</p></div></div>
+{% set tab = 'gui' %}{% include "_thong_bao_tabs.html" %}
+<div class="k-grid2"><div>
+<section class="k-panel"><div class="k-ph"><div><h2>Soạn tin gửi khách</h2><p>Bot xếp hàng rồi gửi dần, xem tiến độ ở Lịch sử gửi</p></div></div>
+<div class="k-pb">{% if bot_list %}<form class="k-form" method="post" action="{{ P }}/thong-bao/gui-khach" enctype="multipart/form-data">{{ hidden() }}
+  {% if bot_list|length > 1 %}<div class="k-field"><label for="gk-bot">Bot gửi</label><select id="gk-bot" name="bot_id" required>{% for x in bot_list %}<option value="{{ x.b.id }}">{{ x.b.display_name }}{{ ' · đang tắt gửi khách' if not x.on }}</option>{% endfor %}</select></div>{% else %}<input type="hidden" name="bot_id" value="{{ bot_list[0].b.id }}">{% endif %}
+  <div class="k-field"><label for="gk-ai">Người nhận</label><select id="gk-ai" name="audience">{% for key, label in AUDIENCE.items() %}<option value="{{ key.value }}">{{ label }}</option>{% endfor %}</select></div>
+  <div class="k-field" id="gk-one" hidden><label for="gk-uid">ID Telegram của khách</label><input class="k-in" id="gk-uid" name="telegram_user_id" inputmode="numeric" maxlength="24" placeholder="Ví dụ: 123456789"><span class="hint">Hoặc mở trang của khách trong Khách hàng để gửi tin riêng</span></div>
+  <div class="k-field"><label for="gk-sp">Nút “Mua ngay” dưới tin</label><select id="gk-sp" name="product_id"><option value="">Không có nút · tin chung</option>{% for p in products %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select><span class="hint">Khách bấm nút là mở đúng sản phẩm để mua</span></div>
+  <div class="k-field"><label for="gk-msg">Nội dung</label><textarea class="k-in" id="gk-msg" name="message" rows="7" maxlength="3500" required placeholder="📣 Lên hàng mới!"></textarea><span class="hint">Dán emoji được. Dòng đầu là tiêu đề. Tối đa 3.500 ký tự</span></div>
+  <div class="k-field"><label for="gk-media">Ảnh hoặc video (không bắt buộc)</label><input class="k-in" id="gk-media" name="media" type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime"><span class="hint">Ảnh JPG, PNG, WebP tối đa 10 MB · video MP4, MOV tối đa 50 MB. Nội dung tin thành chú thích (dài quá 1.024 ký tự thì gửi riêng sau ảnh)</span></div>
+  <div><button class="btn primary" type="submit" data-xn="Gửi tin cho khách?" data-xn-b="Bot xếp hàng gửi ngay cho người nhận đã chọn. Tin đã gửi không thu hồi được." data-xn-ok="Gửi tin">Xếp hàng gửi</button></div>
+</form>{% else %}<div class="k-empty">{{ I('bell') }}<b>Chưa có bot nào để gửi</b></div>{% endif %}</div></section>
+</div><div>
+<section class="k-panel"><div class="k-ph"><div><h2>Gửi khách theo bot</h2><p>Tắt chỉ dừng tin gửi hàng loạt; tin giao hàng và thông báo nội bộ vẫn chạy</p></div></div>
+<div class="k-pb dl-side">{% for x in bot_list %}<form method="post" action="{{ P }}/thong-bao/gui-khach/{{ x.b.id }}/bat-tat">{{ hidden() }}<input type="hidden" name="enabled" value="{{ 'false' if x.on else 'true' }}">
+  <div class="k-toggle"><div><b>{{ x.b.display_name }}</b><small>{% if x.b.telegram_username %}@{{ x.b.telegram_username }} · {% endif %}{{ 'đang cho gửi' if x.on else 'đã tắt gửi khách' }}</small></div><button type="submit" class="k-sw" role="switch" aria-checked="{{ 'true' if x.on else 'false' }}" aria-label="Gửi khách bằng {{ x.b.display_name }}"></button></div></form>
+{% else %}<p class="muted">Chưa có bot</p>{% endfor %}</div></section>
+</div></div>
+<section class="k-panel"><div class="k-ph"><div><h2>Lịch sử gửi</h2><p>{{ total }} lần gửi · mới nhất trước</p></div></div>
+{% if history %}<table class="k-tbl few"><thead><tr><th>Nội dung</th><th>Người nhận</th><th class="r">Đã gửi</th><th>Trạng thái</th></tr></thead><tbody>
+{% for h in history %}{% set c = h.c %}<tr><td><b>{{ c.message.splitlines()[0][:90] if c.message else '—' }}</b><small>{{ h.bot }} · {{ c.created_at|dt }}{% if h.product %} · nút mua {{ h.product }}{% endif %}</small></td>
+<td data-l="Người nhận">{{ h.who }}</td>
+<td class="r" data-l="Đã gửi"><span class="num">{{ c.sent_count }}/{{ c.target_count }}</span>{% if c.failed_count %}<small>lỗi {{ c.failed_count }}</small>{% endif %}</td>
+<td data-l="Trạng thái">{{ pill(h.state[0], h.state[1]) }}</td></tr>
+{% endfor %}</tbody></table>
+<div class="k-foot"><span>Hiển thị {{ history|length }} / {{ total }}</span>{% if more %}<a class="btn" href="{{ P }}/thong-bao/gui-khach?trang={{ more }}">Xem thêm</a>{% endif %}</div>
+{% else %}<div class="k-empty">{{ I('bell') }}<b>Chưa gửi thông báo nào cho khách</b></div>{% endif %}
+</section>
+<script>(function(){var a=document.getElementById('gk-ai'),f=document.getElementById('gk-one');if(!a)return;function s(){f.hidden=a.value!=='USER';document.getElementById('gk-uid').required=!f.hidden}a.addEventListener('change',s);s()})()</script>
+{% endblock %}

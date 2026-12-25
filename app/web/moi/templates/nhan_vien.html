@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block pgcls %}pg pg-tab{% endblock %}
+{% macro hidden() %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endmacro %}
+{% macro bot_checks(picked, prefix) %}{% for b in bot_list %}<label class="k-check"><input type="checkbox" name="bot_ids" value="{{ b.id }}"{% if b.id in picked %} checked{% endif %}><span><b>{{ b.display_name }}</b><small class="muted">{{ '@' ~ b.telegram_username if b.telegram_username else 'chưa có username' }}</small></span></label>{% else %}<p class="muted">Chưa có bot để giao</p>{% endfor %}{% endmacro %}
+{% block body %}
+<div class="k-head"><div><h1>Cài đặt</h1><p>Mỗi nhân viên có tài khoản riêng và chỉ thấy đơn của bot được giao</p></div><div class="acts"><button class="btn primary" type="button" data-dlg="nv-moi">{{ I('plus', 'ico sm') }}Thêm nhân viên</button></div></div>
+{% set tab = 'nhan-vien' %}{% include "_cai_dat_tabs.html" %}
+<section class="k-panel"><div class="k-ph"><div><h2>Tài khoản quản trị</h2><p>{{ staff|length }} nhân viên · chủ cửa hàng đăng nhập bằng tài khoản trong cấu hình máy chủ</p></div></div>
+<table class="k-tbl few"><thead><tr><th>Tài khoản</th><th>Bot được giao</th><th>Trạng thái</th><th class="acts-td r"></th></tr></thead><tbody>
+<tr><td><div class="k-who"><span class="k-av">{{ owner[:1]|upper }}</span><div><b>{{ owner }}</b><small>Chủ cửa hàng · toàn quyền</small></div></div></td><td data-l="Bot được giao">Tất cả bot</td><td data-l="Trạng thái">{{ pill('ok', 'Chủ') }}</td><td class="acts-td r"></td></tr>
+{% for x in staff %}{% set a = x.a %}<tr><td><div class="k-who"><span class="k-av">{{ a.username[:1]|upper }}</span><div><b>{{ a.username }}</b><small>Nhân viên xử lý đơn{% if a.telegram_user_id %} · Telegram {{ a.telegram_user_id }}{% endif %}{% if a.must_change_password %} · chờ đổi mật khẩu lần đầu{% endif %}</small></div></div></td>
+<td data-l="Bot được giao">{% set names = bot_list|selectattr('id', 'in', x.bots)|map(attribute='display_name')|list %}{{ names|join(', ') if names else 'Chưa giao bot nào' }}</td>
+<td data-l="Trạng thái">{{ pill('ok', 'Đang dùng') if a.is_active else pill('idle', 'Đã khoá') }}</td>
+<td class="acts-td r"><div class="acts"><button class="btn" type="button" data-dlg="nv-{{ a.id }}">Sửa</button>
+<form method="post" action="{{ P }}/nhan-vien/{{ a.id }}/bat-tat">{{ hidden() }}<input type="hidden" name="enabled" value="{{ 'false' if a.is_active else 'true' }}">{% if a.is_active %}<button class="btn danger" type="submit" data-xn="Khoá {{ a.username }}?" data-xn-b="Nhân viên bị đăng xuất ngay và không đăng nhập được nữa cho tới khi bạn mở lại." data-xn-ok="Khoá tài khoản">Khoá</button>{% else %}<button class="btn" type="submit">Mở lại</button>{% endif %}</form></div></td></tr>
+{% endfor %}</tbody></table>
+{% if not staff %}<div class="k-foot"><span>Chưa có nhân viên. Bấm Thêm nhân viên để tạo tài khoản xử lý đơn</span></div>{% endif %}
+</section>
+{% endblock %}
+{% block dialogs %}
+<dialog class="hp-dlg" id="nv-moi" aria-labelledby="nv-moi-h"><form class="hp-box" method="post" action="{{ P }}/nhan-vien">{{ hidden() }}
+  <div class="hp-dhd"><h2 id="nv-moi-h">Thêm nhân viên</h2><button type="button" class="hp-x" data-close aria-label="Đóng">{{ I('plus') }}</button></div>
+  <div class="hp-db">
+    <div class="k-field"><label for="nv-ten">Tên đăng nhập</label><input class="k-in" id="nv-ten" name="username" minlength="4" maxlength="64" required autocomplete="off" pattern="[a-zA-Z0-9._\-]{4,64}"><span class="hint">Chữ thường, số, dấu chấm, gạch dưới hoặc gạch ngang</span></div>
+    <div class="k-field"><label for="nv-mk">Mật khẩu ban đầu</label><input class="k-in" id="nv-mk" name="password" type="password" minlength="10" maxlength="200" required autocomplete="new-password"><span class="hint">Ít nhất 10 ký tự. Lần đầu đăng nhập nhân viên phải đổi</span></div>
+    <div class="k-field"><span class="lb">Bot được giao</span>{{ bot_checks([], 'moi') }}</div>
+  </div>
+  <div class="hp-ft"><button type="button" class="btn" data-close>Huỷ</button><button type="submit" class="btn primary">Tạo nhân viên</button></div>
+</form></dialog>
+{% for x in staff %}{% set a = x.a %}
+<dialog class="hp-dlg" id="nv-{{ a.id }}" aria-labelledby="nv-{{ a.id }}-h"><div class="hp-box">
+  <div class="hp-dhd"><h2 id="nv-{{ a.id }}-h">{{ a.username }}</h2><button type="button" class="hp-x" data-close aria-label="Đóng">{{ I('plus') }}</button></div>
+  <div class="hp-db">
+    <form class="k-form" method="post" action="{{ P }}/nhan-vien/{{ a.id }}/bot">{{ hidden() }}
+      <div class="k-field"><span class="lb">Bot được giao</span>{{ bot_checks(x.bots, a.id) }}<span class="hint">Nhân viên chỉ thấy đơn của các bot này</span></div>
+      <div><button class="btn primary" type="submit">Lưu bot được giao</button></div></form>
+    <form class="k-form" method="post" action="{{ P }}/nhan-vien/{{ a.id }}/telegram" style="margin-top:20px">{{ hidden() }}
+      <div class="k-field"><label for="tg-{{ a.id }}">ID Telegram nhận báo đơn</label><input class="k-in" id="tg-{{ a.id }}" name="telegram_id" inputmode="numeric" pattern="[0-9]{1,15}" maxlength="15" value="{{ a.telegram_user_id or '' }}" autocomplete="off"><span class="hint">Dãy số (xem bằng @userinfobot). Nhân viên bấm /start với bot một lần để nhận tin. Có đơn của sản phẩm được gán cho họ, bot báo tới ID này; họ trả lời (reply) tin đó để giao. Để trống là tắt</span></div>
+      <div><button class="btn" type="submit">Lưu ID Telegram</button></div></form>
+    <form class="k-form" method="post" action="{{ P }}/nhan-vien/{{ a.id }}/mat-khau" style="margin-top:20px">{{ hidden() }}
+      <div class="k-field"><label for="mk-{{ a.id }}">Đặt mật khẩu mới</label><input class="k-in" id="mk-{{ a.id }}" name="password" type="password" minlength="10" maxlength="200" required autocomplete="new-password"><span class="hint">Nhân viên bị đăng xuất và phải đổi lại khi đăng nhập</span></div>
+      <div><button class="btn" type="submit">Đặt lại mật khẩu</button></div></form>
+  </div>
+</div></dialog>
+{% endfor %}
+{% endblock %}

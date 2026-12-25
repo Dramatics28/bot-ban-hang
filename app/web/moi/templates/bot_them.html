@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block pgcls %}pg pg-form{% endblock %}
+{% block body %}
+<div class="k-head"><div><a class="k-back" href="{{ P }}/bot">{{ I('right', 'ico sm') }}Bot của tôi</a><h1>Thêm bot</h1><p>Bot mới dùng chung danh mục, kho và Trang chủ chung với các bot khác</p></div></div>
+<form class="k-form" method="post" action="{{ P }}/bot/them" autocomplete="off"><input type="hidden" name="csrf" value="{{ csrf }}">
+<section class="k-panel k-fsec"><div class="k-ph"><div><h2>Thông tin bot</h2><p>Lấy username và token từ @BotFather trên Telegram</p></div></div><div class="k-pb">
+  <div class="k-field"><label for="nb-name">Tên hiển thị</label><input class="k-in" id="nb-name" name="display_name" maxlength="120" placeholder="Bot cửa hàng phụ" required><span class="hint">Cũng là tên shop trong tin chào mặc định</span></div>
+  <div class="k-field"><label for="nb-user">Username bot</label><input class="k-in" id="nb-user" name="telegram_username" maxlength="64" placeholder="@my_store_bot" pattern="@?[A-Za-z0-9_]{5,64}" title="Chữ, số, dấu _ (ít nhất 5 ký tự)" required spellcheck="false"></div>
+  <div class="k-field wide"><label for="nb-token">Bot token</label><input class="k-in" id="nb-token" type="password" name="bot_token" maxlength="255" autocomplete="new-password" placeholder="123456789:AA…" required spellcheck="false"><span class="hint">Token chỉ dùng ở máy chủ, được mã hóa và không hiển thị lại sau khi lưu</span></div>
+  <div class="k-field"><label for="nb-lang">Ngôn ngữ</label><select id="nb-lang" name="language" aria-label="Ngôn ngữ bot">{% for key, name in [('vi', 'Tiếng Việt'), ('en', 'English'), ('auto', 'Khách tự chọn')] %}<option value="{{ key }}"{% if key == 'vi' %} selected{% endif %}>{{ name }}</option>{% endfor %}</select><span class="hint">Đổi được sau ở trang cài đặt bot</span></div>
+</div></section>
+<div class="k-save"><span>Thêm xong sẽ mở trang cài đặt bot để chọn tài khoản nhận tiền</span><div class="acts"><a class="btn" href="{{ P }}/bot">Huỷ</a><button class="btn primary" type="submit">Thêm bot</button></div></div>
+</form>
+{% endblock %}

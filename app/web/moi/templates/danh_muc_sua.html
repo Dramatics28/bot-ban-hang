@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block pgcls %}pg pg-form{% endblock %}
+{% block body %}
+{% from "_ln.html" import ln_bar, ln_script with context %}
+{% set action = P ~ ('/danh-muc/' ~ c.id if c else '/danh-muc/moi') %}
+<div class="k-head"><div><a class="k-back" href="{{ P }}/san-pham{{ '#c-' ~ c.id if c }}">{{ I('right', 'ico sm') }}Sản phẩm</a><h1>{{ 'Sửa danh mục' if c else 'Thêm danh mục' }}</h1>{% if c %}<p>{{ c.name }} · {{ n }} sản phẩm</p>{% endif %}</div>
+  {% if c %}<div class="acts"><a class="btn primary" href="{{ P }}/san-pham-moi?dm={{ c.id }}">{{ I('plus', 'ico sm') }}Thêm sản phẩm vào đây</a></div>{% endif %}</div>
+<form class="k-form" method="post" enctype="multipart/form-data" action="{{ action }}"><input type="hidden" name="csrf" value="{{ csrf }}">
+{{ ln_bar() }}
+<section class="k-panel k-fsec"><div class="k-ph"><div><h2>Thông tin</h2></div></div><div class="k-pb">
+  <div class="k-field"><label for="f-icon">Biểu tượng</label><input class="k-in" id="f-icon" name="icon_emoji" maxlength="16" value="{{ c.icon_emoji or '' if c }}" placeholder="📁"><span class="hint">Một emoji hiện trước tên trên bot</span></div>
+  <div class="k-field"><label for="f-ce">ID emoji Premium <small class="muted">(không bắt buộc)</small></label><input class="k-in num" id="f-ce" name="custom_emoji_id" value="{{ c.custom_emoji_id or '' if c }}" placeholder="Dán ID, chỉ gồm chữ số" inputmode="numeric" pattern="[0-9]*" maxlength="32"><span class="hint">Bot hiện emoji Premium này trước tên; nếu Telegram không hiện được thì dùng biểu tượng ở trên. Để trống nếu không dùng.</span></div>
+  {% if c %}<div class="k-field"><span class="lb">Ảnh trên web</span><div class="wprev">{{ webimg(c, 'dm', 'lg') }}<div><b>{{ web_src }}</b><small>Chỉ hiện trên website, không gửi lên bot</small></div></div></div>{% endif %}
+  <div class="k-field"><span class="lb">Ảnh riêng cho web <small class="muted">(không gửi lên bot)</small></span><label class="k-up">{{ I('plus', 'ico sm') }}<span>Chọn ảnh</span><input type="file" name="web_image" accept="image/jpeg,image/png" aria-label="Chọn ảnh riêng cho web"></label>{% if c and c.web_image_mime %}<label class="k-check"><input type="checkbox" name="remove_web_image" value="true"><span><b>Xoá ảnh riêng cho web</b></span></label>{% endif %}<span class="hint">Dùng khi không có emoji Premium; có emoji Premium thì web dùng ảnh của emoji. JPG hoặc PNG, tối đa 2 MB</span></div>
+  <div class="k-field wide"><label for="f-name">Tên danh mục</label><div data-ln-vi><input class="k-in" id="f-name" name="name" value="{{ c.name if c }}" maxlength="255" required></div><div data-ln-en hidden><input class="k-in" name="name_en" value="{{ c.name_en if c }}" maxlength="255" placeholder="Trống thì khách tiếng Anh thấy tên tiếng Việt" aria-label="Tên danh mục tiếng Anh"></div></div>
+  {% set has_img = c and c.image_mime %}{% if has_img %}<div class="k-field"><span class="lb">Ảnh bìa danh mục</span><div class="wprev"><img class="wimg lg" src="/admin/categories/{{ c.id }}/image" alt="Ảnh bìa hiện tại"><div><b>Đang có ảnh bìa</b><small>Gửi trên bot khi khách mở danh mục</small></div></div><label class="k-check"><input type="checkbox" name="remove_image" value="true"><span><b>Xoá ảnh bìa</b></span></label></div>{% endif %}
+  <div class="k-field"><span class="lb">{% if has_img %}Đổi ảnh bìa{% else %}Ảnh bìa danh mục <small class="muted">(gửi trên bot, không bắt buộc)</small>{% endif %}</span><label class="k-up">{{ I('plus', 'ico sm') }}<span>Chọn ảnh</span><input type="file" name="image" accept="image/jpeg,image/png" aria-label="Chọn ảnh bìa danh mục"></label><span class="hint">Bot gửi ảnh này khi khách mở danh mục. JPG hoặc PNG, tối đa 2 MB{{ '. Để trống nếu giữ ảnh hiện tại' if has_img }}</span></div>
+</div></section>
+<section class="k-panel"><div class="k-ph"><div><h2>Hiển thị</h2></div></div><div class="k-pb">
+  {% set on = c.is_active if c else true %}<div class="k-toggle"><div><b>Hiện trên bot</b><small>Tắt để giấu cả danh mục và sản phẩm bên trong</small></div><button type="button" class="k-sw" role="switch" aria-checked="{{ 'true' if on else 'false' }}" aria-label="Hiện trên bot"></button><input type="hidden" name="is_active" value="{{ 'true' if on else 'false' }}"></div>
+  <p class="muted">Đổi thứ tự danh mục: nút Sắp xếp danh mục ở trang Sản phẩm.</p>
+</div></section>
+<div class="k-save"><span>Có <b>thay đổi chưa lưu</b></span><div class="acts"><a class="btn" href="{{ P }}/san-pham{{ '#c-' ~ c.id if c }}">Huỷ</a><button class="btn primary" type="submit">{{ 'Lưu thay đổi' if c else 'Thêm danh mục' }}</button></div></div>
+</form>
+{% if c %}<section class="k-panel k-danger"><div class="k-ph"><div><h2>Xoá danh mục</h2></div></div><div class="k-pb"><form class="dm-del" method="post" action="{{ P }}/danh-muc/{{ c.id }}/xoa"><input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if n and others %}<div class="k-field"><label for="f-mv">Chuyển {{ n }} sản phẩm sang</label><select class="k-in" id="f-mv" name="chuyen_sang" required aria-label="Danh mục nhận sản phẩm">{% for o in others %}<option value="{{ o.id }}">{{ o.icon_emoji or '📁' }} {{ o.name }}{% if not o.is_active %} (đang ẩn){% endif %}</option>{% endfor %}</select><span class="hint">Sản phẩm, kho và lịch sử đơn giữ nguyên, chỉ đổi danh mục</span></div>
+  <button class="btn danger" type="submit" data-xn="Xoá danh mục {{ c.name }}?" data-xn-b="Chuyển <b>{{ n }} sản phẩm</b> sang danh mục đã chọn rồi xoá <b>{{ c.name }}</b>. Xoá rồi không lấy lại được." data-xn-ok="Chuyển và xoá">Chuyển sản phẩm và xoá</button>
+  {% elif n %}<span class="muted">Danh mục còn {{ n }} sản phẩm và chưa có danh mục nào khác để chuyển sang. Thêm một danh mục trước.</span>
+  {% else %}<span class="muted">Danh mục đang trống.</span><button class="btn danger" type="submit" data-xn="Xoá danh mục {{ c.name }}?" data-xn-b="Danh mục <b>{{ c.name }}</b> đang trống. Xoá rồi không lấy lại được." data-xn-ok="Xoá danh mục">Xoá danh mục</button>{% endif %}</form></div></section>{% endif %}
+{{ ln_script() }}
+{% endblock %}

@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block pgcls %}pg pg-tab{% endblock %}
+{% block body %}
+<div class="k-head"><div><h1>Cài đặt</h1><p>Giao diện trang quản trị · bấm bộ màu là xem ngay · lưu riêng cho tài khoản {{ me.username }}</p></div></div>
+{% set tab = 'giao-dien' %}{% include "_cai_dat_tabs.html" %}
+<form method="post" action="{{ P }}/giao-dien" id="gd-form"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="kieu" value="{{ prefs.kieu }}"><input type="hidden" name="mau" id="gd-mau" value="{{ prefs.mau }}">
+<div class="gd"><div class="gd-main">
+  <section class="k-panel"><div class="k-ph"><div><h2>Kiểu giao diện</h2><p>Bấm để chuyển sang kiểu kia (lưu luôn)</p></div></div><div class="k-pb"><div class="gd-kieus">
+    <button class="gd-kieu" type="submit" name="doi_kieu" value="b"{% if prefs.kieu == 'b' %} aria-current="true"{% endif %}><span class="gd-th gd-th-b"><i class="t1"></i><i class="t2"></i><i class="t3"></i><i class="t3"></i></span><b>Kiểu B</b><small>Khối mực + điểm nhấn</small></button>
+    <button class="gd-kieu" type="submit" name="doi_kieu" value="d"{% if prefs.kieu == 'd' %} aria-current="true"{% endif %}><span class="gd-th gd-th-d"><i class="t1"></i><i class="t2"></i><i class="t3"></i><i class="t4"></i></span><b>Kiểu D</b><small>Ô ghép thân thiện</small></button>
+  </div></div></section>
+  <section class="k-panel"><div class="k-ph"><div><h2>Bộ màu</h2><p>Các bộ đã phối sẵn và kiểm độ dễ đọc · bấm để xem thử</p></div></div><div class="k-pb"><div class="gd-pals">
+    {% for key, (t, sub) in PALETTES.items() %}<button type="button" class="gd-pal" data-p="{{ key }}" aria-pressed="{{ 'true' if prefs.mau == key else 'false' }}"><span class="gd-sw" data-p="{{ key }}"><i></i><i></i><i></i><i></i></span><b>{{ t }}</b><small>{{ sub }}</small></button>{% endfor %}
+  </div></div></section>
+  <section class="k-panel"><div class="k-ph"><div><h2>Bo góc</h2><p>Độ tròn của thẻ, nút, ô nhập</p></div></div><div class="k-pb"><div class="gd-seg" role="radiogroup" aria-label="Bo góc">
+    {% for key, t in RADII.items() %}<label><input type="radio" name="bo" value="{{ key }}" data-set="bo"{% if prefs.bo == key %} checked{% endif %}>{{ t }}</label>{% endfor %}
+  </div></div></section>
+  <section class="k-panel"><div class="k-ph"><div><h2>Cỡ chữ</h2><p>Phóng to hoặc thu nhỏ cả trang</p></div></div><div class="k-pb"><div class="gd-seg" role="radiogroup" aria-label="Cỡ chữ">
+    {% for key, t in SIZES.items() %}<label><input type="radio" name="co" value="{{ key }}" data-set="co"{% if prefs.co == key %} checked{% endif %}>{{ t }}</label>{% endfor %}
+  </div></div></section>
+</div>
+<aside class="gd-side"><p class="gd-lb">Xem trước</p><div class="gd-prev" aria-label="Xem trước">
+  <div class="gd-rev"><span>Doanh thu hôm nay</span><b class="num">{{ prev_rev|vnd }}</b><small>{{ prev_orders }} đơn · lãi {{ prev_lai|vnd }}</small></div>
+  <div class="gd-card">{% if prev_product %}<div class="gd-row"><b>{{ prev_product.name }}</b>{{ pill('ok', 'Đang bán') }}</div><div class="gd-row"><span class="muted">{{ prev_product.category.name if prev_product.category else '' }}</span><b class="num">{{ prev_product.price_vnd|vnd }}</b></div>{% endif %}
+    <div class="gd-row"><button class="btn primary" type="button">Nút chính</button><button class="btn" type="button">Nút phụ</button></div></div>
+</div></aside></div>
+<div class="k-save gd-save"><span id="gd-msg">Đang xem thử · <b>chưa lưu</b></span><div class="acts"><button class="btn" type="submit" name="mac_dinh" value="1">Về mặc định</button><button class="btn primary" type="submit">Lưu</button></div></div>
+</form>
+{% endblock %}
+{% block scripts %}<script src="{{ P }}/tep/gd.js?v={{ V }}"></script>{% endblock %}

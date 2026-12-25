@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="k-head"><div><h1>Khách hàng</h1><p>{{ all_count }} khách Telegram{% if q or loc %} · {{ total }} khớp bộ lọc{% endif %}</p></div>
+  <div class="acts"><a class="btn" href="{{ P }}/thong-bao/gui-khach">Gửi thông báo</a></div></div>
+<form class="k-tool" method="get" action="{{ P }}/khach-hang" role="search">
+  <label class="input">{{ I('search', 'ico sm') }}<input name="q" value="{{ q }}" placeholder="Tên, username hoặc ID Telegram" aria-label="Tìm khách"></label>
+  <select name="loc" aria-label="Lọc khách" onchange="this.form.submit()"><option value="">Tất cả</option>{% for key, label in FILTERS.items() %}<option value="{{ key }}"{% if loc == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+</form>
+<section class="k-panel">
+{% if rows %}
+<table class="k-tbl few"><thead><tr><th>Khách</th><th class="r">Đơn</th><th class="r">Đã chi</th><th class="r">Ví</th><th>Trạng thái</th><th class="acts-td r hide-m"></th></tr></thead><tbody>
+{% for r in rows %}{% set u = r.u %}{% set name = ' '.join([u.first_name or '', u.last_name or '']).strip() or 'Khách Telegram' %}
+<tr><td><a class="k-who" href="{{ P }}/khach-hang/{{ u.id }}"><span class="k-av">{{ name[:1]|upper }}</span><div><b>{{ name }}</b><small>{% if u.telegram_username %}@{{ u.telegram_username }} · {% endif %}{{ u.telegram_user_id }}</small></div></a></td>
+<td class="r" data-l="Đơn"><span class="num">{{ r.n }}</span></td>
+<td class="r" data-l="Đã chi"><b class="num">{{ r.vnd|vnd }}</b></td>
+<td class="r" data-l="Ví"><span class="num{{ ' muted' if not r.vi }}">{{ r.vi|vnd }}</span></td>
+<td data-l="Trạng thái">{{ pill(r.state[1], r.state[0]) }}</td>
+<td class="acts-td r hide-m"><div class="acts"><a class="btn" href="{{ P }}/khach-hang/{{ u.id }}">Xem</a></div></td></tr>
+{% endfor %}</tbody></table>
+<div class="k-foot"><span>Hiển thị {{ rows|length }} / {{ total }} khách</span>{% if more %}<a class="btn" href="{{ P }}/khach-hang?{{ more }}">Xem thêm</a>{% endif %}</div>
+{% else %}
+<div class="k-empty">{{ I('users') }}<b>{% if q %}Không thấy khách khớp “{{ q }}”{% else %}Chưa có khách nào{% endif %}</b>{% if q or loc %}<a class="btn" href="{{ P }}/khach-hang">Bỏ lọc</a>{% endif %}</div>
+{% endif %}
+</section>
+{% endblock %}

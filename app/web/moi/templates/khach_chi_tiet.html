@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% macro panel(h, link='', link_t='') %}<section class="k-panel"><div class="k-ph"><div><h2>{{ h }}</h2></div>{% if link %}{{ link|safe }}{% endif %}</div>{{ caller() }}</section>{% endmacro %}
+{% macro hidden() %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endmacro %}
+{% block body %}
+<div class="k-head"><div><a class="k-back" href="{{ P }}/khach-hang">{{ I('right', 'ico sm') }}Khách hàng</a><h1>{{ name }}</h1>
+  <p>{{ '@' ~ u.telegram_username if u.telegram_username else 'chưa có username' }} · {{ n_orders }} đơn · đã chi {{ spent|vnd }}</p></div>
+  <div class="acts">{{ pill(state[1], state[0]) }}</div></div>
+<div class="k-grid2"><div>
+  {% call panel('Đơn của khách', ('<a class="lk" href="' ~ P ~ '/don-hang?q=' ~ u.telegram_user_id ~ '&amp;tg=tat-ca">Xem tất cả</a>') if n_orders > orders|length else '') %}
+  {% if orders %}<table class="k-tbl few"><thead><tr><th>Đơn</th><th class="r">Giá trị</th><th>Trạng thái</th></tr></thead><tbody>
+  {% for r in orders %}{% set o = r.o %}<tr><td><a class="id" href="{{ P }}/don-hang/{{ o.id }}">{{ o.order_code }}</a><small>{{ o.items[0].product_name_snapshot if o.items else '—' }}{% if o.items and o.items[0].quantity > 1 %} ×{{ o.items[0].quantity }}{% endif %} · {{ o.created_at|dt }}</small></td>
+  <td class="r" data-l="Giá trị"><b class="num">{{ o.total_vnd|vnd }}</b></td>
+  <td data-l="Trạng thái">{{ pill(r.state[1], r.state[0]) }}</td></tr>{% endfor %}
+  </tbody></table>
+  {% if n_orders > orders|length %}<div class="k-foot"><span>{{ orders|length }} đơn gần nhất / {{ n_orders }}</span></div>{% endif %}
+  {% else %}<div class="k-empty">{{ I('order') }}<b>Khách chưa tạo đơn nào</b></div>{% endif %}
+  {% endcall %}
+
+  {% call panel('Biến động ví') %}
+  {% if ledger %}<table class="k-tbl few"><thead><tr><th>Lúc</th><th>Loại</th><th class="r">Số tiền</th><th class="r">Số dư sau</th></tr></thead><tbody>
+  {% for e in ledger %}<tr><td>{{ e.created_at|dt }}{% if e.reason %}<small>{{ e.reason }}</small>{% endif %}</td>
+  <td data-l="Loại">{{ LEDGER.get(e.entry_type, e.entry_type.value) }}</td>
+  <td class="r" data-l="Số tiền"><b class="num" style="color:var({{ '--ok' if e.amount_vnd > 0 else '--ink' }})">{{ '+' if e.amount_vnd > 0 }}{{ e.amount_vnd|vnd }}</b></td>
+  <td class="r" data-l="Số dư sau"><span class="num">{{ e.balance_after_vnd|vnd }}</span></td></tr>{% endfor %}
+  </tbody></table>
+  {% else %}<div class="k-empty">{{ I('wallet') }}<b>Ví chưa có biến động</b></div>{% endif %}
+  {% endcall %}
+
+  {% call panel('Gửi tin cho khách') %}
+  <div class="k-pb">{% if user_bots %}<form class="k-form" method="post" action="{{ P }}/khach-hang/{{ u.id }}/gui-tin">{{ hidden() }}
+    {% if user_bots|length > 1 %}<div class="k-field"><label for="gt-bot">Gửi bằng bot</label><select id="gt-bot" name="bot_id" aria-label="Gửi bằng bot">{% for b in user_bots %}<option value="{{ b.id }}">{{ b.display_name }}{% if b.telegram_username %} · @{{ b.telegram_username }}{% endif %}</option>{% endfor %}</select></div>
+    {% else %}<input type="hidden" name="bot_id" value="{{ user_bots[0].id }}">{% endif %}
+    <div class="k-field wide"><label for="gt-msg">Nội dung</label><textarea class="k-in" id="gt-msg" name="message" rows="4" maxlength="3500" required placeholder="Tin nhắn gửi qua bot"></textarea>
+      <span class="hint">Gửi qua {{ '@' ~ user_bots[0].telegram_username if user_bots|length == 1 and user_bots[0].telegram_username else 'bot khách đã dùng' }}. Dòng đầu là tiêu đề. Khách đã tắt nhận thông báo sẽ không nhận được.</span></div>
+    <div><button class="btn primary" type="submit">Gửi qua bot</button></div>
+  </form>{% else %}<p class="muted">Khách chưa bấm /start với bot nào của shop nên chưa gửi tin được.</p>{% endif %}</div>
+  {% endcall %}
+</div><div class="kh-side">
+  {% call panel('Ví', '<button class="btn" type="button" data-dlg="vi">Cộng / trừ ví</button>') %}
+  <dl class="k-kv"><dt>Số dư ví</dt><dd><b class="num">{{ balance|vnd }}</b></dd><dt>Đã nạp</dt><dd class="num">{{ topup|vnd }}</dd><dt>Đã chi</dt><dd class="num">{{ spent|vnd }}</dd></dl>
+  {% endcall %}
+
+  {% call panel('Tài khoản') %}
+  <dl class="k-kv"><dt>ID Telegram</dt><dd class="k-key">{{ u.telegram_user_id }}</dd>
+    <dt>Bot</dt><dd>{% for b in user_bots %}{{ '@' ~ b.telegram_username if b.telegram_username else b.display_name }}{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</dd>
+    <dt>Ngôn ngữ</dt><dd>{{ {'vi': 'Tiếng Việt', 'en': 'English'}.get(u.language_code, u.language_code) }}</dd>
+    <dt>Tham gia</dt><dd>{{ u.created_at|dt }}</dd><dt>Hoạt động cuối</dt><dd>{{ u.last_seen_at|dt }}</dd>
+    <dt>Trạng thái</dt><dd>{{ pill(state[1], state[0]) }}</dd></dl>
+  <div class="k-pb dl-side">
+    <form method="post" action="{{ P }}/khach-hang/{{ u.id }}/thong-bao">{{ hidden() }}<input type="hidden" name="enabled" value="{{ 'false' if u.notification_enabled else 'true' }}">
+      <div class="k-toggle"><div><b>Nhận thông báo từ shop</b><small>{{ 'Đang nhận tin gửi hàng loạt' if u.notification_enabled else 'Đã tắt: không nhận tin gửi hàng loạt' }}. Tin giao hàng vẫn gửi bình thường</small></div><button type="submit" class="k-sw" role="switch" aria-checked="{{ 'true' if u.notification_enabled else 'false' }}" aria-label="Nhận thông báo từ shop"></button></div></form>
+    {% if u.status.value == 'BLOCKED' %}
+    <form method="post" action="{{ P }}/khach-hang/{{ u.id }}/trang-thai">{{ hidden() }}<input type="hidden" name="new_status" value="ACTIVE"><button class="btn" type="submit" style="width:100%">Mở lại khách này</button></form>
+    {% elif u.status.value == 'ACTIVE' %}
+    <form method="post" action="{{ P }}/khach-hang/{{ u.id }}/trang-thai">{{ hidden() }}<input type="hidden" name="new_status" value="BLOCKED"><button class="btn danger" type="button" style="width:100%" data-xn="Khoá khách {{ name }}?" data-xn-b="Bot không nhận đơn mới của <b>{{ name }}</b> cho tới khi bạn mở lại. Đơn cũ và số dư ví giữ nguyên." data-xn-ok="Khoá khách">Khoá khách này</button></form>
+    {% else %}<p class="muted">Khách đã chặn bot trên Telegram. Trạng thái này tự đổi khi khách bấm /start lại.</p>{% endif %}
+  </div>
+  {% endcall %}
+
+  {% call panel('API đại lý', '<a class="lk" href="/api/docs" target="_blank" rel="noopener">Tài liệu API</a>') %}
+  <div class="k-pb">
+    {% if new_key %}<div class="k-field wide" role="status"><label for="api-new">Key mới, chỉ hiện 1 lần</label><input class="k-in" id="api-new" value="{{ new_key }}" readonly style="font-family:ui-monospace,Menlo,monospace">
+      <span class="hint">Chép gửi riêng cho khách ngay. Rời trang là không xem lại được; mất key thì thu hồi và tạo key mới.</span></div>{% endif %}
+    {% if api_keys %}<table class="k-tbl few"><tbody>
+    {% for k in api_keys %}<tr><td><span class="k-key">{{ k.key_prefix }}…</span>{% if k.name %} · {{ k.name }}{% endif %}<small>{{ bot_names.get(k.bot_instance_id, 'bot khác') }} · {% if k.revoked_at %}đã thu hồi {{ k.revoked_at|dt }}{% elif k.last_used_at %}dùng lần cuối {{ k.last_used_at|dt }}{% else %}chưa dùng{% endif %}</small></td>
+    <td class="r">{% if not k.revoked_at %}<form method="post" action="{{ P }}/khach-hang/{{ u.id }}/api-key/{{ k.id }}/thu-hoi">{{ hidden() }}<button class="btn danger" type="button" data-xn="Thu hồi key {{ k.key_prefix }}…?" data-xn-b="Mọi lệnh API dùng key này sẽ bị từ chối ngay. Không hoàn tác được." data-xn-ok="Thu hồi">Thu hồi</button></form>{% endif %}</td></tr>{% endfor %}
+    </tbody></table>{% else %}<p class="muted">Khách chưa có API key.</p>{% endif %}
+    {% if user_bots %}<form class="k-form" method="post" action="{{ P }}/khach-hang/{{ u.id }}/api-key">{{ hidden() }}
+      {% if user_bots|length > 1 %}<div class="k-field"><label for="api-bot">Bán theo bot</label><select id="api-bot" name="bot_id">{% for b in user_bots %}<option value="{{ b.id }}">{{ bot_names[b.id] }}</option>{% endfor %}</select></div>
+      {% else %}<input type="hidden" name="bot_id" value="{{ user_bots[0].id }}">{% endif %}
+      <div class="k-field"><label for="api-name">Ghi chú key</label><input class="k-in" id="api-name" name="name" maxlength="80" placeholder="Ví dụ: web đại lý A"></div>
+      <div><button class="btn" type="submit">Tạo API key</button></div>
+    </form>{% else %}<p class="muted">Khách cần bấm /start với bot của shop trước khi được cấp key.</p>{% endif %}
+  </div>
+  {% endcall %}
+</div></div>
+{% endblock %}
+{% block dialogs %}
+<dialog class="hp-dlg" id="vi" aria-labelledby="vi-h"><form class="hp-box" method="post" action="{{ P }}/khach-hang/{{ u.id }}/vi">{{ hidden() }}<input type="hidden" name="request_id" value="{{ request_id }}">
+  <div class="hp-dhd"><h2 id="vi-h">Cộng / trừ ví · {{ name }}</h2><button type="button" class="hp-x" data-close aria-label="Đóng">{{ I('plus') }}</button></div>
+  <div class="hp-db">
+    <p class="muted">Số dư hiện có: <b class="num">{{ balance|vnd }}</b></p>
+    <div class="k-field"><label for="vi-tien">Số tiền (đ)</label><input data-tien class="k-in" id="vi-tien" name="amount_vnd" type="number" step="1000" min="-100000000" max="100000000" required inputmode="numeric" placeholder="100000 để cộng, -50000 để trừ"><span class="hint">Số âm là trừ ví. Không trừ quá số dư.</span></div>
+    <div class="k-field"><label for="vi-ly">Lý do</label><input class="k-in" id="vi-ly" name="reason" minlength="3" maxlength="500" required placeholder="Ví dụ: đối soát giao dịch đến trễ"><span class="hint">Lý do ghi vào lịch sử ví của khách</span></div>
+  </div>
+  <div class="hp-ft"><button type="button" class="btn" data-close>Huỷ</button><button type="submit" class="btn primary">Ghi vào ví</button></div>
+</form></dialog>
+{% endblock %}

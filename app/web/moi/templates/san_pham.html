@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% macro thumb(obj, kind, cls='', cat=None) %}{{ webimg(obj, 'sp' if kind == 'products' else 'dm', cls, cat=cat) }}{% endmacro %}
+{% macro row(r, c) %}{% set p = r.p %}{% set cell = r.cell %}
+{% set link %}<a href="{{ P }}/san-pham/{{ p.id }}">{% if k == 'd' %}{{ p.name }}{% else %}<b>{{ p.name }}</b>{% endif %}</a>{% endset %}
+<div class="{{ 'dpr' if k == 'd' else 'pr' }}" id="p-{{ p.id }}" data-id="{{ p.id }}">{% if k == 'd' %}{{ thumb(p, 'products', 'pav', c) }}<div><b class="pc-n">{{ link }}</b>{% else %}<div>{{ thumb(p, 'products', '', c) }}{{ link }}{% endif %}<span class="src">{{ cell.src }} · đã bán {{ r.sold }}</span></div>
+  <span class="st {{ '' if k == 'd' else 'stc ' }}{{ cell.tone }}"><i></i>{{ cell.text }}<span class="src2"> · {{ cell.src }}</span></span>
+  <span class="pz num">{{ p.price_vnd|vnd }}{% if r.cost %}<small>Nhập {{ r.cost|vnd }}</small><small class="lai{{ ' bad' if r.lai <= 0 }}">Lãi {{ r.lai|vnd }}</small>{% else %}<small>Nhập: <a class="lai-set" href="{{ P }}/san-pham/{{ p.id }}#gia">chưa điền</a></small>{% endif %}</span>
+  {% if p.status.value in ('ACTIVE', 'HIDDEN') %}<button type="submit" form="bt" formaction="{{ P }}/san-pham/{{ p.id }}/bat-tat" class="sw" role="switch" aria-checked="{{ 'true' if p.status.value == 'ACTIVE' else 'false' }}" aria-label="Đang bán: {{ p.name }}"{% if not c.is_active %} disabled title="Danh mục đang ẩn: bật danh mục trước"{% endif %}></button>{% else %}<span class="draft">{{ 'Nháp' if p.status.value == 'DRAFT' else 'Đã xoá' }}</span>{% endif %}
+  {% if r.mapping %}<a class="btn kho" href="{{ P }}/nguon-api/{{ r.mapping.supplier_id }}#sp-{{ p.id }}">Kho nguồn</a>{% elif p.product_type.value == 'AUTO_STOCK' %}<a class="btn kho" href="{{ P }}/kho/{{ p.id }}">Kho</a>{% else %}<span class="kho-tag">{{ 'Giao tay' if p.product_type.value == 'MANUAL_SERVICE' else 'Link API' }}</span>{% endif %}
+  <button type="button" class="btn icon ghost more" data-menu="m-{{ p.id }}" aria-haspopup="menu" aria-label="Thao tác khác: {{ p.name }}">{{ I('dots') }}</button>
+  <template id="m-{{ p.id }}"><p>{{ p.name }}</p><a role="menuitem" href="{{ P }}/san-pham/{{ p.id }}">Sửa sản phẩm</a>{% if p.status.value != 'ARCHIVED' %}<button role="menuitem" type="submit" form="bt" formaction="{{ P }}/san-pham/{{ p.id }}/xoa" class="bad" data-xn="Xoá {{ p.name }}?" data-xn-b="Sản phẩm đã có đơn hoặc hàng trong kho sẽ chuyển sang <b>lưu trữ</b>: ẩn khỏi bot, giữ lịch sử. Sản phẩm chưa có gì thì bị xoá hẳn." data-xn-ok="Xoá sản phẩm">Xoá</button>{% endif %}</template>{% if not filtered %}<button type="button" class="row-gr" aria-label="Kéo để đổi chỗ {{ p.name }} (hoặc dùng phím mũi tên)" title="Kéo để đổi thứ tự">{{ I('grip', 'ico sm') }}</button>{% endif %}</div>
+{% endmacro %}
+{% macro summary(s) %}{% set c = s.c %}<summary>{{ thumb(c, 'categories', 'lg' if k == 'd' else '') }}{% if k == 'd' %}<b>{{ c.name }}</b>{% else %}<h2>{{ c.name }}</h2>{% endif %}<span class="cnt">{{ s.n }}</span><span class="fl"><span class="pill idle cat-hid">Đang ẩn</span>{% if s.out %}<span class="pill bad">{{ s.out }} hết hàng</span>{% endif %}{% if s.hidden %}<span class="pill warn">{{ s.hidden }} tạm ẩn</span>{% endif %}</span><span class="cat-act"><span class="cat-lb">Hiện trên bot</span><button type="submit" form="bt" formaction="{{ P }}/san-pham/danh-muc/{{ c.id }}/bat-tat" class="sw cat-sw" role="switch" aria-checked="{{ 'true' if c.is_active else 'false' }}" aria-label="Hiện {{ c.name }} trên bot"></button>{% if cat_products[c.id]|length > 1 %}<button type="button" class="btn icon cat-sx" data-dlg="sxp-{{ c.id }}" title="Sắp xếp sản phẩm" aria-label="Sắp xếp sản phẩm trong {{ c.name }}">{{ I('sort', 'ico sm') }}</button>{% endif %}<a class="btn cat-ed" href="{{ P }}/danh-muc/{{ c.id }}">Sửa</a></span>{{ I('down', 'ico chev') }}</summary>{% endmacro %}
+{% macro grip(name) %}<button type="button" class="sx-gr" aria-label="Kéo để đổi chỗ {{ name }} (hoặc dùng phím mũi tên)">{{ I('grip', 'ico sm') }}</button>{% endmacro %}
+{% block body %}
+{% set head_acts %}<button class="btn" type="button" data-dlg="sx">{{ I('sort', 'ico sm') }}Sắp xếp danh mục</button><a class="btn" href="{{ P }}/danh-muc/moi">{{ I('plus', 'ico sm') }}Thêm danh mục</a>{% endset %}
+{% set add_btn %}<a class="btn primary{{ ' dadd' if k == 'd' }}" href="{{ P }}/san-pham-moi">{{ I('plus', 'ico sm') }}Thêm sản phẩm</a>{% endset %}
+{% set head_p %}{{ n_products }} sản phẩm · {{ all_categories|length }} danh mục · {{ n_stock }} hàng trong kho{% endset %}
+{% set tabs %}<a href="{{ P }}/san-pham" aria-current="page">Sản phẩm <small>{{ n_products }}</small></a><a href="{{ P }}/kho">Kho <small>{{ n_stock }}</small></a>{% endset %}
+{% set filters %}<label class="input">{{ I('search', 'ico sm') }}<input name="q" value="{{ q }}" placeholder="Tìm tên sản phẩm" aria-label="Tìm tên sản phẩm"></label>
+  <select name="tt" aria-label="Trạng thái" onchange="this.form.submit()"><option value="">Mọi trạng thái</option>{% for key, label in STATUS_FILTER.items() %}<option value="{{ key }}"{% if tt == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+  <select name="nguon" aria-label="Nguồn hàng" onchange="this.form.submit()"><option value="">Mọi nguồn hàng</option>{% for key, label in SOURCE_FILTER.items() %}{% if key != 'tk-api' or has_api_account %}<option value="{{ key }}"{% if nguon == key %} selected{% endif %}>{{ label }}</option>{% endif %}{% endfor %}</select>{% endset %}
+{% set empty %}<div class="k-empty">{{ I('search') }}<b>{% if filtered %}Không thấy sản phẩm khớp bộ lọc{% else %}Chưa có sản phẩm nào{% endif %}</b>{% if filtered %}<a class="btn" href="{{ P }}/san-pham">Bỏ lọc</a>{% endif %}</div>{% endset %}
+{% if k == 'd' %}
+<header class="dhead"><div><h1>Sản phẩm</h1><p>{{ head_p }}</p></div><div class="dhead-acts">{{ head_acts }}{{ add_btn }}</div></header>
+<nav class="dtabs">{{ tabs }}</nav>
+<form class="dfil" method="get" action="{{ P }}/san-pham" role="search">{{ filters }}</form>
+{% if sections %}<nav class="dchips" aria-label="Danh mục">{% for s in sections %}<a href="#c-{{ s.c.id }}">{{ webimg(s.c, 'dm', 'xs') }}{{ s.c.name }}<small>{{ s.n }}</small></a>{% endfor %}</nav>
+<div class="dcol-h" aria-hidden="true"><span>Sản phẩm</span><span>Còn hàng</span><span>Giá bán · nhập · lãi</span><span>Đang bán</span><span></span><span></span></div>
+{% for s in sections %}<details class="dsec" id="c-{{ s.c.id }}" open>{{ summary(s) }}<div class="dlist"{% if not filtered and s.rows|length > 1 %} data-sort="{{ P }}/san-pham/danh-muc/{{ s.c.id }}/sap-xep"{% endif %}>{% for r in s.rows %}{{ row(r, s.c) }}{% else %}<p class="sect-empty">Chưa có sản phẩm trong danh mục này</p>{% endfor %}</div></details>
+{% endfor %}{% else %}{{ empty }}{% endif %}
+{% else %}
+<div class="head"><div><h1>Sản phẩm</h1><p>{{ head_p }}</p></div><div class="head-acts">{{ head_acts }}</div></div>
+<nav class="ptabs">{{ tabs }}</nav>
+<div class="layout">
+  <nav class="rail" aria-label="Danh mục"><label class="input">{{ I('search', 'ico sm') }}<input placeholder="Lọc danh mục" aria-label="Lọc danh mục" data-rail></label>{% for s in sections %}<a href="#c-{{ s.c.id }}">{{ webimg(s.c, 'dm', 'xs') }}{{ s.c.name }}{% if s.out %}<span class="dot" title="Có sản phẩm đã hết hàng"><span class="sr">có sản phẩm hết hàng</span></span>{% endif %}<span class="c">{{ s.n }}</span></a>{% endfor %}{% if sections|selectattr('out')|list %}<p class="rail-lg"><span class="dot"></span>Có sản phẩm hết hàng</p>{% endif %}</nav>
+  <div>
+    <form class="bar2" method="get" action="{{ P }}/san-pham" role="search">{{ filters }}{{ add_btn }}</form>
+    {% if sections %}<div class="col-h" aria-hidden="true"><span>Sản phẩm</span><span>Còn hàng</span><span>Giá bán · nhập · lãi</span><span>Đang bán</span><span></span><span></span></div>
+    {% for s in sections %}<details class="sect" id="c-{{ s.c.id }}" open>{{ summary(s) }}<div class="panel"{% if not filtered and s.rows|length > 1 %} data-sort="{{ P }}/san-pham/danh-muc/{{ s.c.id }}/sap-xep"{% endif %}>{% for r in s.rows %}{{ row(r, s.c) }}{% else %}<p class="sect-empty">Chưa có sản phẩm trong danh mục này</p>{% endfor %}</div></details>
+    {% endfor %}{% else %}{{ empty }}{% endif %}
+  </div>
+</div>
+{% endif %}
+<form id="bt" method="post" hidden><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ here }}"></form>
+{% endblock %}
+{% block dialogs %}
+<dialog class="sx" id="sx" aria-labelledby="sx-t"><form method="post" action="{{ P }}/san-pham/sap-xep"><input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="sx-h"><h2 id="sx-t">Sắp xếp danh mục</h2><p>Thứ tự hiện trên bot, từ trên xuống. Giữ nút {{ I('grip', 'ico sm') }} rồi kéo (hoặc bấm mũi tên) để đổi chỗ, xong bấm Lưu thứ tự. Danh mục hết hàng toàn bộ vẫn tự xuống cuối trên bot.</p></div>
+  <ol class="sx-list">{% for c in all_categories %}<li><input type="hidden" name="thu_tu" value="{{ c.id }}"><div class="sx-r">{{ grip(c.name) }}{{ thumb(c, 'categories') }}<b>{{ c.name }}</b><small>{{ cat_counts[c.id] }} SP{% if not c.is_active %} · đang ẩn{% endif %}</small><button type="button" class="sx-mv" data-mv="-1" aria-label="Đưa {{ c.name }} lên">{{ I('up', 'ico sm') }}</button><button type="button" class="sx-mv" data-mv="1" aria-label="Đưa {{ c.name }} xuống">{{ I('down', 'ico sm') }}</button></div></li>{% endfor %}</ol>
+  <div class="sx-f"><button class="btn" type="button" data-close>Huỷ</button><button class="btn primary" type="submit">Lưu thứ tự</button></div></form></dialog>
+{% for c in all_categories %}{% set items = cat_products[c.id] %}{% if items|length > 1 %}
+<dialog class="sx" id="sxp-{{ c.id }}" aria-labelledby="sxp-t-{{ c.id }}"><form method="post" action="{{ P }}/san-pham/danh-muc/{{ c.id }}/sap-xep"><input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="sx-h"><h2 id="sxp-t-{{ c.id }}">Sắp xếp sản phẩm · {{ c.name }}</h2><p>Thứ tự trong danh mục trên bot. Giữ nút {{ I('grip', 'ico sm') }} rồi kéo (hoặc bấm mũi tên), xong bấm Lưu thứ tự. Trên bot, sản phẩm hết hàng vẫn luôn xuống cuối{% if items|selectattr('is_pinned')|list %}, sản phẩm ghim luôn đứng đầu{% endif %}.</p></div>
+  <ol class="sx-list">{% for p in items %}<li><input type="hidden" name="thu_tu" value="{{ p.id }}"><div class="sx-r">{{ grip(p.name) }}{{ thumb(p, 'products', '', c) }}<b>{{ p.name }}</b><small>{% if p.is_pinned %}Ghim · {% endif %}{{ p.price_vnd|vnd }}{% if p.status.value == 'HIDDEN' %} · tạm ẩn{% elif p.status.value == 'DRAFT' %} · nháp{% endif %}</small><button type="button" class="sx-mv" data-mv="-1" aria-label="Đưa {{ p.name }} lên">{{ I('up', 'ico sm') }}</button><button type="button" class="sx-mv" data-mv="1" aria-label="Đưa {{ p.name }} xuống">{{ I('down', 'ico sm') }}</button></div></li>{% endfor %}</ol>
+  <div class="sx-f"><button class="btn" type="button" data-close>Huỷ</button><button class="btn primary" type="submit">Lưu thứ tự</button></div></form></dialog>
+{% endif %}{% endfor %}
+{% endblock %}

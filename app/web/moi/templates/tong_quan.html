@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% macro lai(v, cls='') %}<span class="lai-v{% if v <= 0 %} bad{% endif %}{% if cls %} {{ cls }}{% endif %}">Lãi <b class="num">{{ v|vnd }}</b></span>{% endmacro %}
+{% macro rl(b) %}{% if b.zero %}<i class="rl z" style="height:0"></i>{% else %}<i class="rl" style="height:max({{ b.h }}%,10px)"><b style="height:{{ b.lai }}%"></b></i>{% endif %}{% endmacro %}
+{% macro day_bars(cls) %}{% for w in week %}<div class="{{ cls }}{% if w.r %} has{% endif %}{% if w.now %} now{% endif %}" role="img" aria-label="{{ w.d }}: doanh thu {{ w.r|vnd }}, lãi {{ w.lai|vnd }}" title="{{ w.d }} · Doanh thu {{ w.r|vnd }} · Lãi {{ w.lai|vnd }}"><em>{% if w.r %}{{ w.r|kk }}<small class="{{ 'bad' if w.lai <= 0 else '' }}">lãi {{ w.lai|kk }}</small>{% endif %}</em>{{ rl(w.bar) }}<span>{{ w.d }}</span></div>{% endfor %}{% endmacro %}
+{% set today_sub %}{{ delivered }} đơn đã giao{% if waiting %} · {{ waiting }} đơn chờ giao{% endif %} · {{ cancelled }} đơn bị huỷ{% endset %}
+{% set scope_label = 'Đang xem: ' ~ (scope_bot.name if scope_bot else 'Tất cả bot') %}
+{% macro chg(p, short=False) %}{% if p is none %}<span class="mt-na">—</span>{% else %}<span class="mt-chg {{ 'up' if p >= 0 else 'down' }}"><span aria-hidden="true">{{ '▲' if p >= 0 else '▼' }}</span> {{ '+' if p >= 0 else '−' }}{{ p|abs }}%{% if not short %} so với tháng trước{% endif %}</span>{% endif %}{% endmacro %}
+{% macro months() %}
+  <section class="mt" id="theo-thang" aria-labelledby="mt-h">
+    <div class="mt-head"><div><h2 id="mt-h">Doanh thu theo tháng</h2><p>Doanh thu thuần (đã trừ hoàn bảo hành, không tính nạp ví){% if mt.first %} · {{ 'cửa hàng bắt đầu bán từ T' ~ mt.first if year == years[0] else 'năm ' ~ year }}{% endif %} · rê chuột hoặc bấm cột để xem chi tiết</p>
+      {% if mt.months %}<p class="mt-yt">Cả năm {{ year }}: Doanh thu <b class="num">{{ mt.total[0]|vnd }}</b> · Lãi <b class="num{% if mt.total[1] <= 0 %} bad{% endif %}">{{ mt.total[1]|vnd }}</b></p>{% endif %}</div>
+      <form class="mt-yr" role="group" aria-label="Chọn năm" method="get" action="{{ P }}#theo-thang">{% for y in years|reverse %}<button type="submit" name="nam" value="{{ y }}"{% if y == year %} aria-pressed="true"{% endif %}{% if y not in years_with_data and y != year %} disabled title="Năm {{ y }} chưa có dữ liệu"{% endif %}>{{ y }}</button>{% endfor %}</form></div>
+    {% if mt.months %}
+    <div class="mt-body"><div class="mt-l"><div class="mt-chart" style="--n:{{ mt.months|length }}">{% for m in mt.months %}{% if m.empty %}<div class="mt-c empty" role="img" aria-label="Tháng {{ m.m }}: chưa có dữ liệu"><span class="mt-v"></span><i></i><span class="mt-m"><span class="mt-t">T</span>{{ m.m }}</span></div>{% else %}<button type="button" class="mt-c{% if m.now %} now{% endif %}{{ m.pos }}" aria-label="Tháng {{ m.m }}: doanh thu {{ m.r|vnd }}, lãi {{ m.lai|vnd }}"><span class="mt-v num">{% if m.r %}{{ m.r|kk }}<small class="{{ 'bad' if m.lai <= 0 else '' }}">lãi {{ m.lai|kk }}</small>{% endif %}</span>{{ rl(m.bar) }}<span class="mt-m"><span class="mt-t">T</span>{{ m.m }}</span><span class="mt-tip" role="tooltip"><b>Tháng {{ m.m }}/{{ year }}{% if m.now %} · đến {{ week[-1].d }}{% endif %}</b><span>Doanh thu <b class="num">{{ m.r|vnd }}</b></span><span>Lãi <b class="num{% if m.lai <= 0 %} bad{% endif %}">{{ m.lai|vnd }}</b></span><span>Số đơn <b class="num">{{ m.n }}</b></span>{% if m.first %}<span>Tháng đầu có dữ liệu</span>{% else %}{{ chg(m.pct) }}{% endif %}</span></button>{% endif %}{% endfor %}</div>
+    <div class="mt-key rl-key"><span><i class="k-rv"></i>Doanh thu</span><span><i class="k-lai"></i>Lãi (phần tô đậm)</span><span><i class="k-na"></i>Chưa có dữ liệu</span></div></div>
+    <table class="k-tbl mt-tbl"><thead><tr><th>Tháng</th><th class="r">Doanh thu</th><th class="r">Lãi</th><th class="r">Số đơn</th><th class="r">So với tháng trước</th></tr></thead><tbody>
+    {% for m in mt.months if not m.empty %}<tr{% if m.now %} class=now{% endif %}><td><b>Tháng {{ m.m }}</b>{% if m.now %}<small>đến {{ week[-1].d }}</small>{% endif %}</td><td class="r num" data-l="Doanh thu">{{ m.r|vnd }}</td><td class="r num{% if m.lai <= 0 %} bad{% endif %}" data-l="Lãi">{{ m.lai|vnd }}</td><td class="r num" data-l="Số đơn">{{ m.n }}</td><td class="r" data-l="So với tháng trước">{{ chg(None if m.first else m.pct, True) }}</td></tr>{% endfor %}
+    <tr class="tot"><td><b>Cả năm {{ year }}</b><small>T{{ mt.first }} – {{ week[-1].d if year == years[-1] else 'T' ~ mt.last }}</small></td><td class="r num" data-l="Doanh thu"><b>{{ mt.total[0]|vnd }}</b></td><td class="r num{% if mt.total[1] <= 0 %} bad{% endif %}" data-l="Lãi"><b>{{ mt.total[1]|vnd }}</b></td><td class="r num" data-l="Số đơn"><b>{{ mt.total[2] }}</b></td><td class="r" data-l="So với tháng trước"><span class="mt-na">—</span></td></tr></tbody></table></div>
+    {% else %}<div class="k-empty">{{ I('check') }}<b>Năm {{ year }} chưa có đơn đã thanh toán</b></div>{% endif %}
+    <p class="mt-note">Lãi = doanh thu thuần − giá nhập, chưa trừ chi phí vận hành.</p>
+  </section>
+{% endmacro %}
+{% set others_zero = [] %}
+{% if not tasks.api_review %}{% set _ = others_zero.append('đơn API lỗi') %}{% endif %}
+{% if not manual_waiting %}{% set _ = others_zero.append('đơn giao tay') %}{% endif %}
+{% if not tasks.warranty %}{% set _ = others_zero.append('bảo hành') %}{% endif %}
+{% if not tasks.refund %}{% set _ = others_zero.append('hoàn tiền') %}{% endif %}
+{% set low_chips = tasks.low %}
+
+{% block bare_b %}
+  <div class="head"><div><h1>Hôm nay</h1><p>{{ head_date }}</p></div>
+    <button type="button" class="btn scope-b" data-hk="hk-me">{{ scope_label }}</button></div>
+  <section class="hero" aria-label="Doanh thu">
+    <div>
+      <div class="h-label">Doanh thu hôm nay</div>
+      <div class="h-big num">{{ today[0]|vnd }}</div>
+      {{ lai(today[1], 'h-lai') }}
+      <div class="h-sub">{{ today_sub }}</div>
+      <div class="h-stats">
+        <div><span>Tuần này</span><b class="num">{{ this_week[0]|vnd }}</b>{{ lai(this_week[1]) }}</div>
+        <div><span>Tháng này</span><b class="num">{{ this_month[0]|vnd }}</b>{{ lai(this_month[1]) }}</div>
+      </div>
+      <p class="h-note">Lãi = doanh thu thuần − giá nhập, chưa trừ chi phí vận hành</p>
+    </div>
+    <div class="h-cw"><div class="h-chart">{{ day_bars('hb') }}</div><div class="h-key rl-key"><span><i class="k-rv"></i>Doanh thu</span><span><i class="k-lai"></i>Lãi</span></div></div>
+  </section>
+  {{ months() }}
+
+  {% set n_tasks = (1 if tasks.bot_bad else 0) + (1 if low_chips else 0) + (1 if tasks.reconcile else 0) + (1 if manual_waiting else 0) + (1 if tasks.api_review else 0) + (1 if tasks.warranty else 0) + (1 if tasks.refund else 0) %}
+  <div class="sec-t"><h2>Cần làm ngay</h2><span>{{ n_tasks }} việc</span></div>
+  <div class="tasks">
+    {% if tasks.bot_bad %}<a class="task bad" href="{{ P }}/bot"><span class="t-n"><svg class="ico" style="width:28px;height:28px" aria-hidden="true"><use href="#i-bot"/></svg></span><b>Bot Telegram chưa chạy</b><small>Không thấy nhịp hoạt động gần đây</small><span class="go">Kiểm tra {{ I('right', 'ico sm') }}</span></a>{% endif %}
+    {% if low_chips %}<a class="task warn" href="{{ P }}/nguon-api"><span class="t-n num">{{ low_chips|length }}</span><b>Nguồn API cần nạp</b><div class="chips">{% for c in low_chips %}<span>{{ c.name }} {{ c.bal|vnd }}</span>{% endfor %}</div><span class="go">Mở Nguồn API {{ I('right', 'ico sm') }}</span></a>{% endif %}
+    {% if tasks.reconcile %}<a class="task warn" href="{{ P }}/tai-chinh?loc=can-doi-soat"><span class="t-n num">{{ tasks.reconcile }}</span><b>Giao dịch cần đối soát</b><small>Tiền vào chưa khớp hoặc lệch số tiền</small><span class="go">Đối soát {{ I('right', 'ico sm') }}</span></a>{% endif %}
+    {% if manual_waiting %}<a class="task warn" href="{{ P }}/don-hang?loc=giao-tay"><span class="t-n num">{{ manual_waiting }}</span><b>Đơn giao tay đang chờ</b><small>Đơn bạn phải tự giao hoặc kiểm tra</small><span class="go">Xử lý {{ I('right', 'ico sm') }}</span></a>{% endif %}
+    {% if tasks.api_review %}<a class="task warn" href="{{ P }}/don-hang?loc=api"><span class="t-n num">{{ tasks.api_review }}</span><b>Đơn API cần kiểm tra</b><small>Nguồn chưa xác nhận đã giao hay chưa</small><span class="go">Kiểm tra {{ I('right', 'ico sm') }}</span></a>{% endif %}
+    {% if tasks.warranty %}<a class="task warn" href="{{ P }}/bao-hanh?loc=can-phan-hoi"><span class="t-n num">{{ tasks.warranty }}</span><b>Bảo hành đang chờ</b><small>Phiếu khách gửi chưa xử lý xong</small><span class="go">Mở bảo hành {{ I('right', 'ico sm') }}</span></a>{% endif %}
+    {% if tasks.refund %}<a class="task warn" href="{{ P }}/bao-hanh?loc=cho-chuyen-khoan"><span class="t-n num">{{ tasks.refund }}</span><b>Hoàn tiền đang chờ</b><small>Phiếu bảo hành chờ chuyển tiền</small><span class="go">Mở bảo hành {{ I('right', 'ico sm') }}</span></a>{% endif %}
+    {% if others_zero %}<div class="task done"><span class="t-n"><svg class="ico" style="width:28px;height:28px" aria-hidden="true"><use href="#i-check"/></svg></span><b>{{ 'Còn lại đã xong' if n_tasks else 'Không có việc gấp' }}</b><small>Không có {{ others_zero|join(', ') }} đang chờ</small></div>{% endif %}
+  </div>
+
+  <div class="cols">
+    <div><div class="sec-t"><h2>Đơn gần đây</h2><a href="{{ P }}/don-hang">Tất cả đơn</a></div><div class="panel">{% for o, st in recent %}<a class="li" href="{{ P }}/don-hang/{{ o.id }}"><div><b>{{ o.order_code }}</b><small>{{ o.created_at|dt('%d/%m · %H:%M') }} · {{ o.user.first_name or o.user.telegram_username or 'Khách Telegram' }}</small></div><span class="amt num">{{ o.total_vnd|vnd }}</span>{{ pill(st[1], st[0]) }}</a>{% else %}<div class="li"><div><b>Chưa có đơn</b></div></div>{% endfor %}</div></div>
+    <div><div class="sec-t"><h2>Bán chạy 30 ngày</h2><a href="{{ P }}/san-pham">Sản phẩm</a></div><div class="panel">{% for b in best %}<div class="li top5"><span class="rk{% if loop.first %} one{% endif %}">{{ loop.index }}</span><div><b class="ord-p">{% if b.p %}{{ webimg(b.p, 'sp', 'sm', cat=b.c) }}{% endif %}<span>{{ b.name }}</span></b><div class="barline"><i style="width:{{ b.w }}%"></i></div></div><span class="amt num">{{ b.r|vnd }}<small style="display:block;font-weight:500">{{ b.orders }} đơn</small></span></div>{% else %}<div class="li"><div><b>Chưa có đơn đã bán trong 30 ngày</b></div></div>{% endfor %}</div></div>
+  </div>
+  <div class="status-strip"><span><i></i>Cơ sở dữ liệu ổn định</span><span><i></i>{% if strip.payments_on %}Thanh toán VND: {{ 'callback ' ~ strip.callback if strip.callback else 'chưa có callback' }}{% else %}Thanh toán VND đang tắt{% endif %}</span><span>{{ strip.products }} sản phẩm · {{ strip.stock }} hàng kho · {{ strip.customers }} khách</span>{% if strip.unavailable %}<span>{{ strip.unavailable }} sản phẩm hết hàng / tạm dừng</span>{% endif %}</div>
+{% endblock %}
+
+{% block bare_d %}
+    <header class="dhead"><div><h1>Hôm nay</h1><p>{{ head_date }}</p></div><button type="button" class="btn scope-b" data-hk="hk-me">{{ scope_label }}</button></header>
+    <div class="bento">
+      <section class="tile hero"><span class="lbl">Doanh thu hôm nay</span><b class="money num">{{ today[0]|vnd }}</b>{{ lai(today[1], 'h-lai') }}<span class="sub">{{ today_sub }}</span>
+        <div class="chips2"><span>Tuần này <b class="num">{{ this_week[0]|vnd }}</b>{{ lai(this_week[1]) }}</span><span>Tháng này <b class="num">{{ this_month[0]|vnd }}</b>{{ lai(this_month[1]) }}</span></div></section>
+      <section class="tile chart"><div class="th"><b>7 ngày gần nhất</b><span>Doanh thu thuần và lãi</span></div><div class="pbars">{{ day_bars('pb') }}</div>
+        <div class="rl-key"><span><i class="k-rv"></i>Doanh thu</span><span><i class="k-lai"></i>Lãi</span></div><p class="d-note">Lãi = doanh thu thuần − giá nhập, chưa trừ chi phí vận hành</p></section>
+      {{ months() }}
+      {% if tasks.bot_bad %}<a class="tile t-rose" href="{{ P }}/bot"><span class="tb">{{ I('bot') }}</span><b>Bot Telegram chưa chạy</b><small>Không thấy nhịp hoạt động gần đây</small><span class="go">Kiểm tra {{ I('right', 'ico sm') }}</span></a>{% endif %}
+      {% if low_chips %}<a class="tile t-peach" href="{{ P }}/nguon-api"><span class="tb">{{ I('plug') }}</span><b class="big">{{ low_chips|length }}</b><b>Nguồn API cần nạp</b><small>{% for c in low_chips %}{{ c.name }} {{ 'hết' if c.bal <= 0 else 'còn ' ~ (c.bal|vnd) }}{% if not loop.last %} · {% endif %}{% endfor %}</small><span class="go">Nạp tiền {{ I('right', 'ico sm') }}</span></a>{% endif %}
+      {% if tasks.reconcile %}<a class="tile t-lemon" href="{{ P }}/tai-chinh?loc=can-doi-soat"><span class="tb">{{ I('swap') }}</span><b class="big">{{ tasks.reconcile }}</b><b>Giao dịch cần đối soát</b><small>Tiền vào chưa khớp số tiền</small><span class="go">Đối soát {{ I('right', 'ico sm') }}</span></a>{% endif %}
+      {% if manual_waiting %}<a class="tile t-sky" href="{{ P }}/don-hang?loc=giao-tay"><span class="tb">{{ I('order') }}</span><b class="big">{{ manual_waiting }}</b><b>Đơn giao tay đang chờ</b><small>Đơn bạn phải tự giao hoặc kiểm tra</small><span class="go">Xử lý {{ I('right', 'ico sm') }}</span></a>{% endif %}
+      {% if tasks.api_review %}<a class="tile t-lilac" href="{{ P }}/don-hang?loc=api"><span class="tb">{{ I('plug') }}</span><b class="big">{{ tasks.api_review }}</b><b>Đơn API cần kiểm tra</b><small>Nguồn chưa xác nhận đã giao hay chưa</small><span class="go">Kiểm tra {{ I('right', 'ico sm') }}</span></a>{% endif %}
+      {% if tasks.warranty or tasks.refund %}<a class="tile t-lemon" href="{{ P }}/bao-hanh{{ '?loc=can-phan-hoi' if tasks.warranty else '?loc=cho-chuyen-khoan' }}"><span class="tb">{{ I('alert') }}</span><b class="big">{{ tasks.warranty + tasks.refund }}</b><b>Bảo hành đang chờ</b><small>{{ tasks.warranty }} phiếu chờ xử lý · {{ tasks.refund }} chờ hoàn tiền</small><span class="go">Mở bảo hành {{ I('right', 'ico sm') }}</span></a>{% endif %}
+      {% if others_zero %}<div class="tile t-mint"><span class="tb">{{ I('check') }}</span><b>{{ 'Còn lại ổn cả' if (tasks.bot_bad or low_chips or tasks.reconcile or manual_waiting or tasks.api_review or tasks.warranty or tasks.refund) else 'Không có việc gấp' }}</b><small>Không có {{ others_zero|join(', ') }} đang chờ</small></div>{% endif %}
+      <section class="tile list"><div class="th"><b>Đơn gần đây</b><a href="{{ P }}/don-hang">Tất cả</a></div>{% for o, st in recent %}{% set nm = o.user.first_name or o.user.telegram_username or 'Khách Telegram' %}<a class="row" href="{{ P }}/don-hang/{{ o.id }}"><span class="av2 {{ ['mint','peach','sky','lemon','lilac'][loop.index0 % 5] }}">{{ nm[:1]|upper }}</span><div><b>{{ o.order_code }}</b><small>{{ nm }} · {{ o.created_at|dt('%H:%M %d/%m') }}</small></div><span class="amt">{{ o.total_vnd|vnd }}</span>{{ pill(st[1], st[0]) }}</a>{% else %}<div class="row"><div><b>Chưa có đơn</b></div></div>{% endfor %}</section>
+      <section class="tile list"><div class="th"><b>Bán chạy 30 ngày</b><a href="{{ P }}/san-pham">Sản phẩm</a></div>{% for b in best %}<div class="row"><span class="rk {{ ['mint','peach','sky','lemon','lilac'][loop.index0 % 5] }}">{{ loop.index }}</span><div><b class="ord-p">{% if b.p %}{{ webimg(b.p, 'sp', 'sm', cat=b.c) }}{% endif %}<span>{{ b.name }}</span></b><small>{{ b.orders }} đơn</small></div><span class="amt">{{ b.r|vnd }}</span></div>{% else %}<div class="row"><div><b>Chưa có đơn đã bán trong 30 ngày</b></div></div>{% endfor %}</section>
+    </div>
+{% endblock %}

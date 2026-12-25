@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% macro panel(h, link='', link_t='', cu=False) %}<section class="k-panel"><div class="k-ph"><div><h2>{{ h }}</h2></div>{% if link %}<a class="lk{{ ' cu' if cu }}" href="{{ link }}">{{ link_t }}</a>{% endif %}</div>{{ caller() }}</section>{% endmacro %}
+{% block body %}
+{% set u = order.user %}
+{% set name = ' '.join([u.first_name or '', u.last_name or '']).strip() or 'Khách Telegram' %}
+<div class="k-head"><div><a class="k-back" href="{{ P }}/don-hang">{{ I('right', 'ico sm') }}Đơn hàng</a><h1>{{ order.order_code }}</h1>
+  <p>{{ order.created_at|dt }}{% if bot %} · bot {{ '@' ~ bot.telegram_username if bot.telegram_username else bot.display_name }}{% endif %}</p></div>
+  <div class="acts">{{ pill(state[1], state[0]) }}</div></div>
+{% if supplier %}{% set so, src_name = supplier %}
+<div class="k-note api-src">{% if so.status.value == 'REVIEW' %}{{ I('alert', 'ico sm') }}{% endif %}<span><b>Mua từ nguồn API · {{ src_name }}</b>Mã đơn bên nguồn: <code>{{ so.supplier_order_code or '—' }}</code>{% if so.actual_cost_vnd %} · giá nhập {{ so.actual_cost_vnd|vnd }}{% endif %}{% if so.status.value == 'REVIEW' %}<br>Cần kiểm tra: {{ so.last_error or 'nguồn chưa xác nhận đã giao hay chưa' }}{% endif %}</span></div>
+{% endif %}
+<div class="k-grid2"><div>
+  {% call panel('Sản phẩm', (P ~ '/san-pham/' ~ product.id) if product else '', 'Xem sản phẩm') %}
+  <dl class="k-kv"><dt>Tên</dt><dd>{% if item %}<span class="ord-p">{% if product %}{{ webimg(product, 'sp', 'sm', cat=category) }}{% endif %}{{ item.product_name_snapshot }}</span>{% else %}—{% endif %}</dd>
+    {% if item %}<dt>Số lượng</dt><dd>{{ item.quantity }}</dd><dt>Đơn giá</dt><dd><span class="num">{{ item.unit_price_vnd|vnd }}</span></dd>{% endif %}
+    <dt>Thành tiền</dt><dd><span class="num">{{ order.total_vnd|vnd }}</span></dd>
+    {% if pf %}{% if not pf.hoan_ca %}<dt>Giá nhập</dt><dd>{% if pf.von is none %}<span class="muted">Chưa rõ</span>{% else %}<span class="num">{{ pf.von|vnd }}</span>{% endif %}</dd>{% endif %}
+    {% if pf.hoan %}<dt>Đã hoàn</dt><dd><span class="num">{{ pf.hoan|vnd }}</span></dd>{% endif %}
+    {% if not pf.hoan_ca %}<dt>Tiền lãi</dt><dd>{% if pf.lai is none %}<span class="muted">Chưa rõ</span>{% else %}<b class="ord-lai num{{ ' bad' if pf.lai < 0 }}">{{ 'Lỗ ' if pf.lai < 0 }}{{ (pf.lai|abs)|vnd }}</b>{% endif %}</dd>{% endif %}{% endif %}
+    <dt>Nguồn hàng</dt><dd>{% if supplier %}Nguồn API · {{ supplier[1] }}{% elif delivery %}Kho hàng · giao tự động{% elif job %}{{ 'Dịch vụ · giao tay' if can_submit or job.status.value in ('SENT', 'REVIEW', 'SUBMITTED', 'SENDING') else 'Dịch vụ' }}{% else %}—{% endif %}</dd>
+    {% if item %}<dt>Bảo hành</dt><dd>{{ (item.warranty_days_snapshot ~ ' ngày') if item.warranty_days_snapshot else 'Không' }}</dd>{% endif %}
+    {% if order.paid_at %}<dt>Thanh toán lúc</dt><dd>{{ order.paid_at|dt }}</dd>{% endif %}</dl>
+  {% endcall %}
+
+  {% call panel('Hàng đã giao' if (accounts or result) else 'Hàng giao') %}
+  {% if accounts or result %}<div class="k-pb">
+    <button class="btn" type="button" data-show="hang-giao" aria-expanded="false" aria-controls="hang-giao">Hiện nội dung</button>
+    <div id="hang-giao" hidden>
+    {% if result %}<pre class="k-key dl-txt" id="kq">{{ result }}</pre><button class="btn sm" type="button" data-copy="kq">Chép</button>{% endif %}
+    {% for a in accounts %}<p class="dl-h"><b>Tài khoản {{ loop.index }}</b> · {{ a.label }}</p>{% if a.text %}<pre class="k-key dl-txt" id="tk{{ loop.index }}">{{ a.text }}</pre><button class="btn sm" type="button" data-copy="tk{{ loop.index }}">Chép</button> <a class="lk" href="{{ P }}/kho/da-ban?q={{ a.id }}">Xem trong Tài khoản đã bán</a>{% endif %}{% endfor %}
+    </div></div>
+  {% elif job %}<div class="k-pb">
+    <p class="muted">{{ job_label }}</p>
+    {% if job_extra %}<div class="old-html">{{ job_extra|safe }}</div>{% endif %}
+    {% if can_submit %}
+    <form class="k-form" method="post" action="{{ P }}/don-hang/{{ order.id }}/giao"><input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="k-field"><label for="kq-in">Kết quả trả cho khách</label><textarea class="k-in" id="kq-in" name="result" rows="8" maxlength="10000" required placeholder="Tài khoản, đường dẫn hoặc nội dung hoàn thành dịch vụ"></textarea><small class="muted">Kết quả được mã hoá; bot gửi kèm hướng dẫn sau mua.</small></div>
+      <button class="btn primary" type="submit">Lưu và gửi qua bot</button></form>
+    {% endif %}
+  </div>
+  {% elif delivery and delivery.status.value != 'REVIEW' %}<div class="k-pb"><p class="muted">{{ {'PENDING': 'Đang chờ giao từ kho', 'SENDING': 'Bot đang gửi cho khách', 'FAILED': 'Gửi thất bại, bot sẽ thử lại'}[delivery.status.value] }}</p></div>
+  {% elif not review %}<div class="k-pb"><p class="muted">{% if order.status.value == 'PENDING_PAYMENT' %}Chưa giao: khách chưa thanh toán.{% elif order.status.value == 'EXPIRED' %}Chưa giao: khách không thanh toán trước khi hết hạn.{% elif order.status.value == 'CANCELLED' %}Chưa giao: khách đã huỷ đơn.{% elif order.status.value == 'PAID_OUT_OF_STOCK' %}Hết hàng: tiền đã hoàn vào ví của khách.{% elif supplier and supplier[0].status.value == 'REVIEW' %}Chưa giao: cần kiểm tra đơn bên nguồn {{ supplier[1] }}.{% elif supplier %}Đang mua hàng từ nguồn, xong bot sẽ tự giao cho khách.{% else %}Chưa có thông tin giao hàng.{% endif %}</p></div>
+  {% endif %}
+  {% if review %}<div class="k-pb">
+    <div class="k-note">{{ I('alert', 'ico sm') }}<span>Telegram có thể đã nhận tin dù hệ thống chưa xác nhận được. <b>Kiểm tra cuộc trò chuyện với khách</b> trước khi chọn.</span></div>
+    <div class="dl-acts">
+      <form method="post" action="{{ P }}/don-hang/{{ order.id }}/kiem-tra"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="resolution" value="delivered"><button class="btn" type="submit">Khách đã nhận · đánh dấu đã giao</button></form>
+      <form method="post" action="{{ P }}/don-hang/{{ order.id }}/kiem-tra"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="resolution" value="retry"><button class="btn danger" type="button" data-xn="Gửi lại cho khách?" data-xn-b="Chỉ gửi lại khi bạn đã kiểm tra <b>khách CHƯA nhận</b>. Gửi lại có thể tạo tin trùng." data-xn-ok="Gửi lại">Khách chưa nhận · gửi lại</button></form>
+    </div></div>{% endif %}
+  {% if can_recover %}<div class="k-pb"><form method="post" action="{{ P }}/don-hang/{{ order.id }}/lay-hang-nguon" class="k-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="k-field"><label for="rc-ma">Mã đơn bên {{ supplier[1] }}</label><input id="rc-ma" name="ma" class="k-in" required maxlength="64" autocomplete="off" placeholder="Dán mã đơn từ lịch sử đơn của nguồn"><span class="hint">Nguồn đã trừ tiền và có hàng cho đơn này? Dán mã đơn bên nguồn: web chỉ tra đơn đó (không mua lại) rồi bot gửi hàng cho khách.</span></div>
+    <label class="k-check"><input type="checkbox" name="da_gui" value="true"><span><b>Tôi đã tự gửi hàng cho khách rồi</b><small>Chỉ ghi nhận đơn đã giao, bot không gửi lại cho khách</small></span></label>
+    <div class="dl-acts"><button class="btn primary" type="button" data-xn="Lấy hàng theo mã đơn nguồn?" data-xn-b="Chỉ dùng khi đã thấy đơn này trong lịch sử đơn của nguồn. Mỗi mã chỉ dùng được cho một đơn. Nếu không tick ô 'đã tự gửi' thì bot sẽ gửi hàng cho khách." data-xn-ok="Lấy hàng">Lấy hàng theo mã này</button></div>
+  </form></div>{% endif %}
+  {% if can_manual %}<div class="k-pb"><form method="post" action="{{ P }}/don-hang/{{ order.id }}/tu-gui-khong-ma">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <p class="hint">Đã tự lấy hàng (vd. nhắn admin nguồn) và tự gửi cho khách nhưng không có mã đơn bên nguồn?</p>
+    <div class="dl-acts"><button class="btn" type="button" data-xn="Ghi nhận đã giao, không có mã?" data-xn-b="Chỉ ghi nhận đơn đã giao. Web không tra nguồn, bot không gửi gì cho khách, số dư nguồn không bị trừ. Chỉ chọn khi bạn đã tự gửi hàng cho khách." data-xn-ok="Ghi nhận đã giao">Đã tự gửi, không có mã</button></div>
+  </form></div>{% endif %}
+  {% endcall %}
+
+  {% call panel('Diễn biến') %}
+  <dl class="k-kv">{% for when, what in timeline %}<dt>{{ when|dt }}</dt><dd>{{ what }}</dd>{% endfor %}</dl>
+  {% endcall %}
+</div><div>
+  {% call panel('Khách hàng', P ~ '/khach-hang/' ~ u.id, 'Xem khách') %}
+  <div class="k-pb"><div class="k-who"><span class="k-av">{{ name[:1]|upper }}</span><div><b>{{ name }}</b><small>{{ '@' ~ u.telegram_username if u.telegram_username else 'chưa có username' }} · ID {{ u.telegram_user_id }}</small></div></div></div>
+  {% endcall %}
+  {% call panel('Thao tác') %}
+  <div class="k-pb dl-side">
+    {% if warranty %}<a class="btn" href="{{ P }}/don-hang/{{ order.id }}/hoan-tien">Hoàn tiền</a><a class="btn" href="{{ P }}/bao-hanh?don={{ order.id }}">Bảo hành · đổi tài khoản</a>{% endif %}
+    {% if supplier and supplier[0].status.value == 'REVIEW' %}<a class="btn" href="{{ P }}/don-hang?loc=api">Xem ở API cần kiểm tra</a>{% endif %}
+    <a class="btn" href="{{ P }}/khach-hang/{{ u.id }}">Xem khách</a>
+  </div>
+  {% endcall %}
+</div></div>
+{% endblock %}
