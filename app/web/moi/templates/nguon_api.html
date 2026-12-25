@@ -13,8 +13,8 @@
   <div class="hp-dhd"><h2 id="ts-h">Thêm nguồn</h2><button type="button" class="hp-x" data-close aria-label="Đóng">{{ I('plus') }}</button></div>
   <div class="hp-db">
     <div class="k-field"><label for="ts-name">Tên nguồn</label><input class="k-in" id="ts-name" name="display_name" maxlength="255" required placeholder="Tên để bạn nhận ra, ví dụ tên shop nguồn"></div>
-    <input type="hidden" id="ts-kind" name="kind" value="{{ kinds[0][0] }}">
-    <div class="k-field"><label for="ts-url">Địa chỉ nguồn</label><input class="k-in" id="ts-url" name="base_url" type="url" required maxlength="255" placeholder="https://ten-mien-nguon/api/v1" inputmode="url"><span class="hint" id="ts-url-h">Bắt đầu bằng https://. Nguồn phải nói đúng giao thức API tùy chỉnh (xem README.md)</span></div>
+    <div class="k-field"><label for="ts-kind">Kiểu API</label><select class="k-in" id="ts-kind" name="kind" required aria-label="Kiểu API">{% for code, name in kinds %}<option value="{{ code }}">{{ name }}</option>{% endfor %}</select><span class="hint">Nối với shop chạy cùng phần mềm này thì để mục đầu. Nguồn khác: xem bảng kiểu API trong README.md</span></div>
+    <div class="k-field"><label for="ts-url">Địa chỉ nguồn</label><input class="k-in" id="ts-url" name="base_url" type="url" required maxlength="255" placeholder="https://ten-mien-nguon/api/v1" inputmode="url"><span class="hint" id="ts-url-h">Bắt đầu bằng https://. Shop cùng phần mềm: https://tên-miền-shop/api/v1</span></div>
     <div class="k-field"><label for="ts-key">Khoá API</label><input class="k-in" id="ts-key" name="api_key" type="password" required maxlength="256" autocomplete="new-password"><span class="hint">Khoá được mã hoá, không hiện lại</span></div>
     <p class="ts-res" id="ts-res" role="status" aria-live="polite" hidden></p>
   </div>

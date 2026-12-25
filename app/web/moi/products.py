@@ -367,7 +367,7 @@ def addable(taken: set, conns: dict) -> list[tuple[str, list[dict]]]:
     nhóm theo nguồn; một nguồn thêm được nhiều món."""
     groups = []
     for c in sorted(conns.values(), key=lambda c: c.display_name.lower()):
-        if not c.api_key_encrypted:
+        if not c.api_key_encrypted or c.provider_code == "KIEU_OTP":
             continue
         rows = sorted(
             (
@@ -502,6 +502,7 @@ async def save_product(
     post_purchase_image: Annotated[UploadFile | None, File()] = None,
     remove_post_purchase_image: Annotated[bool, Form()] = False,
     customer_info_prompt: Annotated[str, Form(max_length=1000)] = "",
+    otp_service_id: Annotated[str, Form(max_length=10)] = "",
     price_vnd: Annotated[int, Form(ge=0)] = 0,
     cost_price_vnd: Annotated[int, Form(ge=0)] = 0,
     product_status: Annotated[ProductStatus, Form()] = ProductStatus.DRAFT,
@@ -566,6 +567,7 @@ async def save_product(
             post_purchase_image=post_purchase_image,
             remove_post_purchase_image=remove_post_purchase_image,
             customer_info_prompt=customer_info_prompt,
+            otp_service_id=otp_service_id,
             price_vnd=price_vnd,
             cost_price_vnd=cost_price_vnd,
             product_status=product_status,

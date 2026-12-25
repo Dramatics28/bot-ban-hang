@@ -138,6 +138,7 @@ async def notify_paid_manual_orders() -> int:
                     ServiceWorkOrder.status == ServiceWorkStatus.READY,
                     ServiceWorkOrder.admin_notified_at.is_(None),
                     Product.product_type == ProductType.MANUAL_SERVICE,
+                    Product.otp_service_id.is_(None),  # thuê OTP: bot tự giao
                 )
                 .limit(20)
             )

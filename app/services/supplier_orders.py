@@ -36,7 +36,6 @@ from app.services.bot_config import get_bot_configuration
 from app.services.bot_home import language_for
 from app.services.catalog import supplier_stock_state
 from app.services.notifications import queue_stock_added_notifications
-from app.services.telegram_sender import send_for_bot_user
 from app.services.run_window import pause, running, windowed
 from app.services.supplier_api import CustomApiClient, SupplierAPIError
 from app.services.supplier_funds import (
@@ -45,6 +44,15 @@ from app.services.supplier_funds import (
     problem_text,
     short_of_funds,
 )
+from app.services.supplier_kinds.kind_a import KindAClient
+from app.services.supplier_kinds.kind_b import KindBClient
+from app.services.supplier_kinds.kind_c import KindCClient
+from app.services.supplier_kinds.kind_d import KindDClient
+from app.services.supplier_kinds.kind_e import KindEClient
+from app.services.supplier_kinds.kind_f import KindFClient
+from app.services.supplier_kinds.kind_g import KindGClient
+from app.services.supplier_kinds.otp import OtpClient
+from app.services.telegram_sender import send_for_bot_user
 
 logger = logging.getLogger(__name__)
 STALE_CALL_AFTER = timedelta(minutes=3)
@@ -62,11 +70,27 @@ def _recently_checked(checked_at: datetime | None) -> bool:
     return datetime.now(UTC) - checked_at < timedelta(seconds=SOURCE_REFRESH_INTERVAL_SECONDS)
 
 
+CLIENTS = {
+    "CUSTOM": CustomApiClient,
+    "KIEU_A": KindAClient,
+    "KIEU_B": KindBClient,
+    "KIEU_C": KindCClient,
+    "KIEU_D": KindDClient,
+    "KIEU_E": KindEClient,
+    "KIEU_F": KindFClient,
+    "KIEU_G": KindGClient,
+    "KIEU_OTP": OtpClient,  # chỉ thuê số (otp_rental.py), không bán hàng trong kho
+}
+# E và G từ chối bán cao hơn giá đã đồng bộ; F dùng làm giá vốn khi đơn trả về không ghi tổng tiền
+WITH_EXPECTED_PRICE = ("KIEU_E", "KIEU_F", "KIEU_G")
+
+
 def supplier_client(provider_code: str, api_key: str, base_url: str | None = None):
     """base_url: địa chỉ riêng của nguồn (SupplierConnection.base_url); nguồn API tùy chỉnh
     bắt buộc phải có. Thêm kiểu API khác: viết client cùng các hàm rồi khai báo ở đây."""
-    if provider_code == "CUSTOM":
-        return CustomApiClient(api_key, base_url=base_url)
+    client = CLIENTS.get(provider_code)
+    if client is not None:
+        return client(api_key, base_url=base_url)
     raise SupplierAPIError("Nhà cung cấp chưa được hỗ trợ")
 
 
@@ -588,6 +612,7 @@ class _Call:
     external_id: object
     shop_order_id: str
     quantity: int
+    expected_price: int  # giá nguồn lúc đồng bộ gần nhất
 
 
 def _call_for(job, supplier, mapping, quantity: int) -> _Call:
@@ -600,6 +625,7 @@ def _call_for(job, supplier, mapping, quantity: int) -> _Call:
         external_id=str(mapping.external_product_id),
         shop_order_id=job.shop_order_id,
         quantity=quantity,
+        expected_price=mapping.supplier_price_vnd,
     )
 
 
@@ -660,9 +686,14 @@ async def _claim(job_id) -> _Call | None:
 
 async def _buy(call: _Call):
     async with supplier_client(call.provider_code, call.key, call.base_url) as client:
+        extra = (
+            {"expected_price": call.expected_price}
+            if call.provider_code in WITH_EXPECTED_PRICE
+            else {}
+        )
         # One source order for all N, same key on every retry: never bought twice.
         return await client.create_order(
-            call.external_id, call.shop_order_id, quantity=call.quantity
+            call.external_id, call.shop_order_id, quantity=call.quantity, **extra
         )
 
 
@@ -941,7 +972,7 @@ class RecoverError(ValueError):
     pass
 
 
-LOOKUP_PROVIDERS = ("CUSTOM",)  # client có order(mã): tra lại đơn đã mua
+LOOKUP_PROVIDERS = ("CUSTOM", "KIEU_A", "KIEU_B", "KIEU_G")  # client có order(mã): tra lại đơn đã mua
 
 
 async def recover_review_order(

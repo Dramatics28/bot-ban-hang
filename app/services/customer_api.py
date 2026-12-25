@@ -5,6 +5,7 @@ tồn, giá, ví nguồn, sổ ví). Loại hàng (`type`):
 - auto: giao tự động (AUTO_STOCK, kể cả hàng lấy từ nguồn API), tài khoản trả ngay trong đơn.
 - manual: giao tay (MANUAL_SERVICE thường). Thông tin khách (customer_info_prompt) gửi kèm lúc
   mua thay cho bot hỏi qua Telegram; nhân viên giao xong thì kết quả nằm ở `result`.
+- otp: thuê OTP (otp_service_id), mỗi đơn 1; số thuê và mã OTP trong `otp` khi worker có.
 - rental: thuê tài khoản (API_ACCOUNT), mỗi đơn 1; bot tự lấy tài khoản sau khi trả tiền, kết quả
   ở `result`, hạn dùng `expires_at` = lúc giao + duration_days.
 """
@@ -144,7 +145,7 @@ def _partner(column, bot: BotInstance):
 
 
 async def kind_of(session: AsyncSession, product: Product) -> str | None:
-    """auto / manual / rental; None = chưa bán qua API (thuê tài khoản chưa cấu hình)."""
+    """auto / manual / otp / rental; None = chưa bán qua API (thuê tài khoản chưa cấu hình)."""
     if product.product_type == ProductType.AUTO_STOCK:
         return "auto"
     if product.product_type == ProductType.API_ACCOUNT:
@@ -153,6 +154,8 @@ async def kind_of(session: AsyncSession, product: Product) -> str | None:
         return "rental" if ready else None
     if product.product_type != ProductType.MANUAL_SERVICE:
         return None
+    if product.otp_service_id is not None:
+        return "otp"
     return "manual"
 
 
@@ -199,9 +202,10 @@ async def products(session: AsyncSession, caller: Caller) -> list[dict]:
             # stock null: giao tay không giới hạn số lượng
             stock = state.stock if state.stock is None else max(state.stock, 0)
             item.update(stock=stock, available=state.available)
-            if kind == "rental":
+            if kind in ("otp", "rental"):
                 item["max_quantity"] = 1
-                item["duration_days"] = product.duration_days or None
+                if kind == "rental":
+                    item["duration_days"] = product.duration_days or None
             else:
                 item["max_quantity"] = min(stock, 99) if stock is not None else 99
                 prompt = _plain(product.customer_info_prompt)
@@ -232,6 +236,7 @@ def _iso(value: datetime | None) -> str | None:
     return _aware(value).isoformat() if value else None
 
 
+OTP_CODE = re.compile(r"^Mã OTP: (.+)$", re.M)
 WORK_DONE = (
     ServiceWorkStatus.SUBMITTED,
     ServiceWorkStatus.SENDING,
@@ -288,6 +293,8 @@ async def order_view(session: AsyncSession, order: Order) -> dict:
     if status == "processing":
         if job.status in (ServiceWorkStatus.FAILED, ServiceWorkStatus.REVIEW):
             stage = "needs_review"  # admin đang kiểm tra và xử lý tay
+        elif kind == "otp":
+            stage = "waiting_otp" if job.otp_phone else "renting_number"
         elif kind == "rental":
             stage = "preparing"
         else:
@@ -303,6 +310,16 @@ async def order_view(session: AsyncSession, order: Order) -> dict:
             if days and order.delivered_at and status == "completed"
             else None
         )
+    elif kind == "otp":
+        from app.services.otp_rental import international
+
+        code = OTP_CODE.search(result or "")
+        view["otp"] = {
+            "phone": job.otp_phone,
+            "phone_international": international(job.otp_phone) if job.otp_phone else None,
+            "expires_at": _iso(job.otp_expires_at),
+            "code": code.group(1).strip() if code else None,
+        }
     return view
 
 
@@ -395,7 +412,7 @@ async def buy(
     info = None
     if not 1 <= quantity <= 99:
         raise ApiError(400, "invalid_quantity", "Số lượng phải từ 1 đến 99")
-    if kind == "rental" and quantity != 1:
+    if kind in ("otp", "rental") and quantity != 1:
         raise ApiError(400, "invalid_quantity", "Sản phẩm này mỗi đơn đúng 1")
     if kind == "manual":
         info = _check_info(product, customer_info)

@@ -48,7 +48,7 @@ async def sources(session: AsyncSession) -> list[SupplierConnection]:
             .where(SupplierConnection.store_id == store.id)
             .order_by(SupplierConnection.created_at)
         )
-        if c.provider_code in SLUG
+        if c.provider_code in SLUG and c.provider_code != "KIEU_OTP"  # chỉ cho thuê số
     ]
 
 

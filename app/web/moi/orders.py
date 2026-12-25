@@ -42,6 +42,7 @@ from app.models.warranty import (
 from app.services import supplier_orders
 from app.services.admin_overview import waiting_condition
 from app.services.order_info import customer_info_html
+from app.services.otp_rental import otp_html
 from app.services.revenue_summary import recovered_cost
 from app.services.warranty import original_sold_items
 from app.web import admin as old
@@ -611,7 +612,7 @@ async def order_detail(request: Request, identity: Owner, session: Session, orde
         job=job,
         job_label=JOB_LABEL.get(job.status) if job else "",
         can_submit=bool(job and job.status in (ServiceWorkStatus.READY, ServiceWorkStatus.FAILED)),
-        job_extra=customer_info_html(job)
+        job_extra=otp_html(job) + customer_info_html(job)
         if job
         else "",
         delivery=delivery,

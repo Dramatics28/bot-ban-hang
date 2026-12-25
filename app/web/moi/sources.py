@@ -238,6 +238,12 @@ async def add_source(
     store = await get_or_create_default_store(session)
     try:
         code, key, url = check_new_source(kind, api_key, base_url)
+        if code == "KIEU_OTP" and await session.scalar(
+            select(SupplierConnection.id).where(
+                SupplierConnection.store_id == store.id, SupplierConnection.provider_code == code
+            )
+        ):
+            raise ValueError("Kiểu OTP chỉ có một nguồn; sửa nguồn đang có thay vì thêm")
         balance = await probe(code, key, url)  # chỉ lưu nguồn đã kết nối được
     except (ValueError, SupplierAPIError, httpx.HTTPError) as exc:
         return go(with_msg(f"{P}/nguon-api", "loi", str(exc) or "Không kết nối được"))
@@ -334,7 +340,7 @@ async def linked_tab(connection_id: uuid.UUID, request: Request, identity: Owner
     ]
     return await _detail(
         request, identity, session, connection_id, "lien-ket", linked=linked, choices=choices,
-        can_relink=True,
+        can_relink=conn.provider_code != "KIEU_OTP",
     )
 
 
@@ -420,7 +426,7 @@ async def catalog_tab(
         products=products,
         n_sources={p.id: len(sources_of.get(p.id, ())) for p in products},
         categories=categories,
-        can_link=True,
+        can_link=conn.provider_code != "KIEU_OTP",
     )
 
 

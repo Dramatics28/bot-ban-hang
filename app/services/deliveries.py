@@ -25,6 +25,7 @@ from app.services.admin_telegram import (
     notify_paid_manual_orders,
 )
 from app.services.order_info import request_customer_info
+from app.services.otp_rental import process_otp_jobs
 from app.services.telegram_sender import send_for_bot_user
 from app.services.run_window import pause, running
 
@@ -501,6 +502,7 @@ async def run_delivery_worker(bot: Bot | None = None) -> None:
             await notify_paid_manual_orders()
             await notify_fulfilled_orders()
             await forward_admin_notifications(bot)
+            await process_otp_jobs(bot)
         except Exception:
             logger.exception("Tác vụ giao hàng gặp lỗi")
         await pause(3)

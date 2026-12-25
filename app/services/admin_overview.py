@@ -113,6 +113,7 @@ def _is_manual_item():
         .where(
             OrderItem.order_id == Order.id,
             Product.product_type == ProductType.MANUAL_SERVICE,
+            Product.otp_service_id.is_(None),  # thuê OTP: bot tự giao
         )
     )
 

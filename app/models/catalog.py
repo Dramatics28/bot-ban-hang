@@ -100,6 +100,8 @@ class Product(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     post_purchase_image_mime: Mapped[str | None] = mapped_column(String(40), nullable=True)
     # MANUAL_SERVICE: asked to the customer after payment (e.g. their email); None = ask nothing.
     customer_info_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # MANUAL_SERVICE: mã dịch vụ ở nguồn kiểu OTP; có mã thì bot tự thuê số (otp_rental.py)
+    otp_service_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # nhân viên tự giao đơn giao tay của sản phẩm này: bot báo đơn tới Telegram của họ (0057)
     assigned_staff_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("admin_accounts.id", ondelete="SET NULL"), nullable=True, index=True

@@ -173,6 +173,7 @@ Giữ kín như mật khẩu; lộ key thì thu hồi và tạo key mới.</p>
 <table><tr><th>type</th><th>Gửi khi mua</th><th>Kết quả</th></tr>
 <tr><td><code>auto</code><br>Giao tự động</td><td><code>product_id</code>, <code>quantity</code> (1–<code>max_quantity</code>)</td><td>Thường có ngay trong <code>accounts</code></td></tr>
 <tr><td><code>manual</code><br>Giao tay</td><td><code>product_id</code>, <code>quantity</code>; nếu <code>requires_info</code> là true thì gửi thêm <code>customer_info</code> theo <code>info_prompt</code> (ví dụ email)</td><td>Nhân viên xử lý rồi giao. Gọi lại <code>GET /orders/{mã đơn}</code> tới khi <code>completed</code>, xem <code>result</code></td></tr>
+<tr><td><code>otp</code><br>Thuê OTP</td><td><code>product_id</code> (mỗi đơn 1)</td><td>Vài giây sau có số trong <code>otp.phone</code>. Dùng số đó để nhận mã, mã về trong <code>otp.code</code>. Không có mã trước <code>otp.expires_at</code> thì tự hoàn ví (<code>refunded</code>)</td></tr>
 <tr><td><code>rental</code><br>Thuê tài khoản</td><td><code>product_id</code> (mỗi đơn 1)</td><td>Bot tự chuẩn bị tài khoản, thường trong vài chục giây. Xong thì <code>completed</code>, thông tin đăng nhập trong <code>result</code>, hạn dùng trong <code>expires_at</code> (thời gian thuê: <code>duration_days</code> ngày)</td></tr></table>
 <h2>5. Ví dụ</h2>
 <p>Xem số dư:</p>
@@ -211,12 +212,14 @@ Giữ kín như mật khẩu; lộ key thì thu hồi và tạo key mới.</p>
 <h2>6. Trạng thái đơn</h2>
 <table><tr><th>status</th><th>Ý nghĩa</th></tr>
 <tr><td><code>processing</code></td><td>Đã trừ tiền, đang xử lý. Xem <code>stage</code></td></tr>
-<tr><td><code>completed</code></td><td>Xong: xem <code>accounts</code> (auto) hoặc <code>result</code> (manual, rental)</td></tr>
+<tr><td><code>completed</code></td><td>Xong: xem <code>accounts</code> (auto) hoặc <code>result</code> (manual, otp, rental)</td></tr>
 <tr><td><code>refunded</code></td><td>Không làm được, tiền đã hoàn về ví</td></tr>
 <tr><td><code>cancelled</code></td><td>Đơn đã huỷ</td></tr></table>
 <p>Khi <code>processing</code>, <code>stage</code> cho biết đơn đang ở đâu:</p>
 <table><tr><th>stage</th><th>Ý nghĩa</th></tr>
 <tr><td><code>waiting_staff</code></td><td>Giao tay: chờ nhân viên giao</td></tr>
+<tr><td><code>renting_number</code></td><td>OTP: đang thuê số</td></tr>
+<tr><td><code>waiting_otp</code></td><td>OTP: đã có số, đang chờ mã</td></tr>
 <tr><td><code>preparing</code></td><td>Thuê tài khoản: đang chuẩn bị tài khoản</td></tr>
 <tr><td><code>needs_review</code></td><td>Có sự cố, admin đang kiểm tra và xử lý tay (giao hoặc hoàn tiền)</td></tr></table>
 <p><code>refunded_vnd</code> là số tiền đã hoàn về ví cho đơn (cả đơn hoặc một phần).</p>
@@ -252,6 +255,7 @@ Keep it secret like a password; if it leaks, revoke it and create a new one.</p>
 <table><tr><th>type</th><th>Send when buying</th><th>Result</th></tr>
 <tr><td><code>auto</code></td><td><code>product_id</code>, <code>quantity</code> (1–<code>max_quantity</code>)</td><td>Usually right away in <code>accounts</code></td></tr>
 <tr><td><code>manual</code></td><td><code>product_id</code>, <code>quantity</code>; if <code>requires_info</code> is true also <code>customer_info</code> as <code>info_prompt</code> asks (e.g. an email)</td><td>Staff deliver it. Poll <code>GET /orders/{order_code}</code> until <code>completed</code>, read <code>result</code></td></tr>
+<tr><td><code>otp</code></td><td><code>product_id</code> (one per order)</td><td>The rented number appears in <code>otp.phone</code>, the code in <code>otp.code</code>. No code before <code>otp.expires_at</code>: refunded automatically</td></tr>
 <tr><td><code>rental</code></td><td><code>product_id</code> (one per order)</td><td>The account is prepared automatically, usually within seconds. <code>completed</code> with login details in <code>result</code> and the end of the rental in <code>expires_at</code> (<code>duration_days</code> days)</td></tr></table>
 <h2>5. Examples</h2>
 <pre><code>curl {BASE}/api/v1/products -H "X-API-Key: $KEY"
@@ -270,11 +274,13 @@ first order instead of buying again. For <code>processing</code> orders poll
 <h2>6. Order status</h2>
 <table><tr><th>status</th><th>Meaning</th></tr>
 <tr><td><code>processing</code></td><td>Paid, in progress; see <code>stage</code></td></tr>
-<tr><td><code>completed</code></td><td>Done: see <code>accounts</code> (auto) or <code>result</code> (manual, rental)</td></tr>
+<tr><td><code>completed</code></td><td>Done: see <code>accounts</code> (auto) or <code>result</code> (manual, otp, rental)</td></tr>
 <tr><td><code>refunded</code></td><td>Could not deliver, refunded to the wallet</td></tr>
 <tr><td><code>cancelled</code></td><td>Cancelled</td></tr></table>
 <table><tr><th>stage</th><th>Meaning</th></tr>
 <tr><td><code>waiting_staff</code></td><td>Manual: waiting for staff</td></tr>
+<tr><td><code>renting_number</code></td><td>OTP: renting a number</td></tr>
+<tr><td><code>waiting_otp</code></td><td>OTP: number ready, waiting for the code</td></tr>
 <tr><td><code>preparing</code></td><td>Rental: preparing the account</td></tr>
 <tr><td><code>needs_review</code></td><td>A problem: an admin is checking it by hand (delivers or refunds)</td></tr></table>
 <h2>7. Errors</h2>

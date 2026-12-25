@@ -1,7 +1,7 @@
 # Bot bán hàng Telegram và web quản trị
 
 Bot bán tài khoản, sản phẩm số trên Telegram: danh mục, kho hàng, ví, chuyển khoản VND tự duyệt
-(Siêu Thị Code), USDT qua Binance, bảo hành, thông báo, API cho đại lý và nguồn hàng "API tùy chỉnh".
+(Siêu Thị Code), USDT qua Binance, bảo hành, thông báo, API cho đại lý và nối nguồn hàng qua API.
 
 Cần có: Python 3.11 trở lên, một tên miền có HTTPS, token bot lấy từ @BotFather.
 
@@ -63,11 +63,25 @@ Không chạy cron của Cách 1 cùng lúc.
 3. Ở trang Thông báo, điền ID Telegram của bạn để nhận thông báo (lấy ID ở @userinfobot).
 4. Mua thử một đơn giá nhỏ trước khi mở bán.
 
-## Nguồn hàng "API tùy chỉnh"
+## Nối nguồn hàng
 
-Trang Nguồn API › Thêm nguồn cần tên, địa chỉ `https://` và khoá API. Nguồn phải nói đúng giao
-thức dưới đây. Đây cũng là giao thức API đại lý của chính phần mềm này (`/api/docs`), nên shop
-khác chạy cùng phần mềm nối được ngay với địa chỉ `https://ten-mien-shop-do/api/v1`.
+Vào trang Nguồn API › Thêm nguồn, chọn kiểu API, điền tên, địa chỉ `https://` và khoá, bấm **Kiểm tra
+kết nối** rồi **Lưu nguồn**. Phần mềm không cài sẵn nguồn nào: địa chỉ và khoá do bạn xin từ bên bán hàng cho bạn.
+
+### Nối với một shop chạy cùng phần mềm này
+
+1. Vào bot Telegram của shop đó, bấm nút **🔑 API** để lấy khoá. Không thấy nút thì nhờ chủ shop mở
+   quyền API cho tài khoản của bạn.
+2. Nạp tiền vào ví của bạn trên bot đó. Mỗi đơn hàng sẽ trừ vào ví này.
+3. Ở web của bạn, thêm nguồn với kiểu **Shop cùng phần mềm / API tùy chỉnh**, địa chỉ
+   `https://ten-mien-shop-do/api/v1` và khoá vừa lấy.
+4. Mở nguồn vừa thêm, chọn hàng muốn bán, đặt giá bán của bạn.
+
+Chỉ lấy được hàng giao tự động. Hàng giao tay, thuê tài khoản và thuê OTP của shop đó không hiện ra.
+
+### Giao thức "API tùy chỉnh"
+
+Tài liệu đầy đủ nằm ở `/api/docs` trên web của mỗi shop.
 
 Khoá gửi ở header `X-API-Key`.
 
@@ -82,8 +96,28 @@ Khoá gửi ở header `X-API-Key`.
 - Gửi lại cùng `client_ref` thì nguồn phải trả đơn cũ, không trừ tiền lần nữa.
 - Lỗi 402 là thiếu tiền, 409 là hết hàng, 400/404/422 là từ chối. Các lỗi này nghĩa là chưa trừ tiền.
 
+### Các kiểu API khác
+
+Nguồn của bạn không theo giao thức trên thì đối chiếu tài liệu của họ với bảng này. Địa chỉ điền vào
+là phần đứng trước các lệnh. Chọn sai kiểu thì nút Kiểm tra kết nối sẽ báo lỗi.
+
+| Kiểu | Khoá gửi ở | Số dư | Danh sách hàng | Mua hàng |
+|---|---|---|---|---|
+| A | `X-API-Key` | `GET /partner/balance` | `GET /partner/products` | `POST /partner/orders` |
+| B | `X-API-Key` | `POST /api/wallet/balance` | `GET /api/products` | `POST /api/orders` |
+| C | `X-API-Key` | `GET /api/balance` | `GET /api/products` | `POST /api/buy` |
+| D | `Authorization: Bearer` | `GET /balance` | `GET /products` | `POST /purchase` |
+| E | `Authorization: Bearer` | `GET /me` | `GET /products?limit=&offset=` | `POST /orders` |
+| F | `Authorization: Bearer` | `GET /me` | `GET /catalog` | `POST /orders` |
+| G | `X-API-Key` | `GET /balance` | `GET /menu` | `POST /orders` |
+| OTP | tham số `api_key` | `GET /balance` | `GET /services` | `GET /rent?serviceId=` |
+
+Kiểu OTP dùng để thuê số nhận mã. Thêm nguồn xong, mở nguồn để xem mã từng dịch vụ, rồi tạo sản phẩm
+loại Nhận đơn và điền mã đó vào ô "Mã dịch vụ OTP". Khách trả tiền xong bot tự thuê số, gửi số và mã;
+không có mã về thì bot hoàn tiền vào ví của khách. Chỉ thêm được một nguồn OTP.
+
 Nguồn có API kiểu khác thì cần viết thêm một client giống `CustomApiClient` trong
-`app/services/supplier_api.py`, rồi khai báo ở `supplier_client()` (`app/services/supplier_orders.py`)
+`app/services/supplier_api.py`, rồi khai báo ở `CLIENTS` (`app/services/supplier_orders.py`)
 và `PROVIDERS` (`app/web/suppliers.py`).
 
 ## Sao lưu và cập nhật

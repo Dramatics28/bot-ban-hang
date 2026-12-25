@@ -116,6 +116,7 @@ from app.services.admin_overview import (
 from app.services.admin_telegram import parse_admin_ids
 from app.services.admin_telegram import submit_service_result as submit_service_result_job
 from app.services.order_info import customer_info_html
+from app.services.otp_rental import otp_html
 from app.services.catalog_icons import normalize_catalog_icon, normalize_custom_emoji_id
 from app.services.external_accounts import validate_account_url
 from app.services.notifications import (
@@ -156,6 +157,18 @@ def custom_emoji_or_400(value: str) -> str | None:
         return normalize_custom_emoji_id(value)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+
+
+def otp_service_or_400(value: str, product_type: ProductType) -> int | None:
+    """Mã dịch vụ thuê OTP ở nguồn; trống = không thuê số."""
+    value = value.strip()
+    if not value:
+        return None
+    if product_type != ProductType.MANUAL_SERVICE:
+        raise HTTPException(400, "Thuê OTP chỉ dùng cho hình thức Order dịch vụ")
+    if not value.isascii() or not value.isdigit() or not 0 < int(value) < 2**31:
+        raise HTTPException(400, "Mã dịch vụ OTP phải là số nguyên dương")
+    return int(value)
 
 
 VN_BANK_NAMES = (
@@ -1547,7 +1560,7 @@ async def order_detail(
         )
         service_panel = f"""<section class='surface'><header class='surface-head'><div>
           <h2>Phiếu xử lý dịch vụ</h2><p>{job_labels[job.status]}</p></div></header>
-          <div class='surface-body'>{customer_info_html(job)}{delivered_result}{form}</div></section>"""
+          <div class='surface-body'>{otp_html(job)}{customer_info_html(job)}{delivered_result}{form}</div></section>"""
     if delivery is not None:
         delivery_labels = {
             DeliveryStatus.PENDING: "Chờ giao",
@@ -4839,6 +4852,9 @@ async def _catalog_page(
           <textarea id="customer-info-prompt" name="customer_info_prompt" maxlength="1000"
             placeholder="Ví dụ: Vui lòng nhập email để admin thêm bạn vào team:"></textarea>
           <span class="field-hint">Để trống nếu không cần. Có chữ “email” thì bot chỉ nhận email hợp lệ. Thông tin khách gửi hiện trong trang đơn.</span></div>
+        <div class="field"><label for="otp-service">Mã dịch vụ OTP</label>
+          <input id="otp-service" name="otp_service_id" inputmode="numeric" maxlength="10">
+          <span class="field-hint">Chỉ cho Order dịch vụ. Có mã thì sau thanh toán bot tự thuê số ở nguồn Kiểu OTP, gửi số và mã cho khách; không có mã về thì hoàn ví. Xem mã ở trang Nguồn API.</span></div>
         <div class="field"><label for="product-price">Giá bán (VND)</label>
           <input id="product-price" type="number" name="price_vnd" min="0" placeholder="49000" required></div>
         <div class="field"><label for="product-cost">Giá nhập mặc định (VND)</label>
@@ -5185,6 +5201,7 @@ async def create_product(
     image: Annotated[UploadFile | None, File()] = None,
     post_purchase_note: Annotated[str, Form(max_length=2000)] = "",
     customer_info_prompt: Annotated[str, Form(max_length=1000)] = "",
+    otp_service_id: Annotated[str, Form(max_length=10)] = "",
     price_vnd: Annotated[int, Form(ge=0)] = 0,
     cost_price_vnd: Annotated[int, Form(ge=0)] = 0,
     product_type: Annotated[ProductType, Form()] = ProductType.AUTO_STOCK,
@@ -5225,6 +5242,7 @@ async def create_product(
         image_mime=image_result[1] if image_result else None,
         post_purchase_note=post_purchase_note.strip(),
         customer_info_prompt=customer_info_prompt.strip() or None,
+        otp_service_id=otp_service_or_400(otp_service_id, product_type),
         price_vnd=price_vnd,
         cost_price_vnd=cost_price_vnd,
         product_type=product_type,
@@ -5441,6 +5459,9 @@ async def edit_product_form(
         <textarea id="edit-customer-info-prompt" name="customer_info_prompt" maxlength="1000"
           placeholder="Ví dụ: Vui lòng nhập email để admin thêm bạn vào team:">{html.escape(product.customer_info_prompt or "")}</textarea>
         <span class="field-hint">Để trống nếu không cần. Có chữ “email” thì bot chỉ nhận email hợp lệ. Thông tin khách gửi hiện trong trang đơn.</span></div>
+      <div class="field"><label for="edit-otp-service">Mã dịch vụ OTP</label>
+        <input id="edit-otp-service" name="otp_service_id" inputmode="numeric" maxlength="10" value="{product.otp_service_id or ''}">
+        <span class="field-hint">Chỉ cho Order dịch vụ. Có mã thì sau thanh toán bot tự thuê số ở nguồn Kiểu OTP, gửi số và mã cho khách; không có mã về thì hoàn ví. Xem mã ở trang Nguồn API.</span></div>
       <div class="field"><label for="edit-product-price">Giá bán (VND)</label>
         <input id="edit-product-price" type="number" name="price_vnd" min="0" value="{product.price_vnd}" required></div>
       <div class="field"><label for="edit-product-cost">Giá nhập mặc định (VND)</label>
@@ -5565,6 +5586,7 @@ async def update_product(
     post_purchase_image: Annotated[UploadFile | None, File()] = None,
     remove_post_purchase_image: Annotated[bool, Form()] = False,
     customer_info_prompt: Annotated[str, Form(max_length=1000)] = "",
+    otp_service_id: Annotated[str, Form(max_length=10)] = "",
     price_vnd: Annotated[int, Form(ge=0)] = 0,
     cost_price_vnd: Annotated[int, Form(ge=0)] = 0,
     product_status: Annotated[ProductStatus, Form()] = ProductStatus.DRAFT,
@@ -5650,6 +5672,7 @@ async def update_product(
         product.post_purchase_image_data = None
         product.post_purchase_image_mime = None
     product.customer_info_prompt = customer_info_prompt.strip() or None
+    product.otp_service_id = otp_service_or_400(otp_service_id, product.product_type)
     product.price_vnd = price_vnd
     product.cost_price_vnd = cost_price_vnd
     source = await session.scalar(

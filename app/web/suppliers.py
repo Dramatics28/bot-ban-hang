@@ -56,9 +56,19 @@ def _vnd(amount: int) -> str:
     """1.000đ style (dot thousands)."""
     return f"{int(amount):,}".replace(",", ".") + "đ"
 
+OTP_SLUG = "kieu_otp"
 PROVIDERS = {
     # Slug must equal provider_code.lower(): admin pages build ?provider= links that way.
-    "custom": ("CUSTOM", "API tùy chỉnh", ""),
+    "custom": ("CUSTOM", "Shop cùng phần mềm / API tùy chỉnh", ""),
+    "kieu_a": ("KIEU_A", "Kiểu A", ""),
+    "kieu_b": ("KIEU_B", "Kiểu B", ""),
+    "kieu_c": ("KIEU_C", "Kiểu C", ""),
+    "kieu_d": ("KIEU_D", "Kiểu D", ""),
+    "kieu_e": ("KIEU_E", "Kiểu E", ""),
+    "kieu_f": ("KIEU_F", "Kiểu F", ""),
+    "kieu_g": ("KIEU_G", "Kiểu G", ""),
+    # chỉ thuê số cho sản phẩm có mã dịch vụ OTP: không liên kết, không tạo hàng trong kho
+    OTP_SLUG: ("KIEU_OTP", "Kiểu OTP (thuê số)", ""),
 }
 SOURCES_JS = """
 (function(){
@@ -401,6 +411,7 @@ async def supplier_page(
             select(SupplierConnection)
             .where(
                 SupplierConnection.store_id == store.id,
+                SupplierConnection.provider_code != "KIEU_OTP",
                 SupplierConnection.api_key_encrypted.is_not(None),
             )
             .order_by(SupplierConnection.display_name)
@@ -438,6 +449,8 @@ async def supplier_page(
                 f"<a class='table-action' href='#mapping-{mapping.id}'>"
                 f"{html.escape(local.name) if local else 'Sản phẩm đã xóa'}</a>"
             )
+        elif provider == OTP_SLUG:
+            link_cell = "—"
         else:
             link_cell = (
                 "<button class='btn btn-primary btn-sm' type='button' data-link-id='"
@@ -614,10 +627,10 @@ async def supplier_page(
       </div>
       <div class='qk-foot'><button class='btn' type='button' onclick="this.closest('dialog').close()">Hủy</button>
         <button class='btn btn-primary' type='submit'>Tạo bản nháp</button></div>
-      </form></dialog>""" if category_options else ""
+      </form></dialog>""" if category_options and provider != OTP_SLUG else ""
 
     mapping_rows = "".join(render_mapping(mapping) for mapping in mappings)
-    can_link = bool(connection and local_options)
+    can_link = bool(connection and local_options and provider != OTP_SLUG)
     link_dialog = f"""
     <dialog class='modal' id='link-dialog'><form method='post' action='{base_path}/link'>
       <div class='modal-head'><div><h2>Liên kết sản phẩm</h2>
@@ -724,9 +737,9 @@ async def supplier_page(
     </details>
     <section class='surface section-gap'><header class='surface-head'><div><h2>Sản phẩm nhà cung cấp</h2>
       <p>Giá nhập và tồn nguồn được cập nhật khi đồng bộ. Giá bán chỉ tự đổi với sản phẩm đã bật “Giá bán theo giá nhập”.</p></div></header>
-      <div class='table-wrap'><table><thead><tr><th>Sản phẩm</th><th>Giá nhập</th><th>Tồn</th><th>Liên kết</th></tr></thead>
+      <div class='table-wrap'><table><thead><tr><th>Sản phẩm</th><th>Giá nhập</th><th>{'Phút thuê' if provider == OTP_SLUG else 'Tồn'}</th><th>Liên kết</th></tr></thead>
       <tbody id='src-body'>{catalog_rows or '<tr><td colspan="4" class="empty">Chưa có dữ liệu. Hãy kiểm tra kết nối.</td></tr>'}</tbody></table></div></section>
-    <section class='form-panel section-gap'><h2>Tạo sản phẩm mới từ nguồn</h2>
+    <section class='form-panel section-gap' {'hidden' if provider == OTP_SLUG else ''}><h2>Tạo sản phẩm mới từ nguồn</h2>
       <p>Sản phẩm được tạo ở dạng bản nháp. Bạn tự chọn danh mục, số tiền chênh lệch và bảo hành;
       sau đó sửa ảnh, mô tả trong Hàng hóa rồi mới mở bán.</p>
       <form method='post' action='{base_path}/import' class='form-grid'>
@@ -869,6 +882,8 @@ async def link_supplier_product(
     add_source: Annotated[bool, Form()] = False,  # web mới: thêm nguồn cho SP đã có nguồn khác
 ) -> RedirectResponse:
     provider_details(provider_slug)
+    if provider_slug == OTP_SLUG:
+        raise HTTPException(400, "Nguồn Kiểu OTP chỉ dùng để thuê số, không liên kết kho")
     connection = await _connection(session, provider_slug)
     if connection is None or not connection.catalog_snapshot:
         raise HTTPException(400, "Chưa có danh sách sản phẩm nguồn")
@@ -951,6 +966,8 @@ async def import_supplier_product(
     notify_on_restock: Annotated[bool, Form()] = False,
 ) -> RedirectResponse:
     provider_details(provider_slug)
+    if provider_slug == OTP_SLUG:
+        raise HTTPException(400, "Nguồn Kiểu OTP chỉ dùng để thuê số, không liên kết kho")
     connection = await _connection(session, provider_slug)
     if connection is None or not connection.catalog_snapshot:
         raise HTTPException(400, "Chưa có danh sách sản phẩm nguồn")
@@ -1198,7 +1215,7 @@ async def relink_supplier_product(
     new_connection = await session.get(SupplierConnection, supplier_id)
     if (
         new_connection is None or new_connection.store_id != old_connection.store_id
-        or not new_connection.api_key_encrypted
+        or new_connection.provider_code == "KIEU_OTP" or not new_connection.api_key_encrypted
     ):
         raise HTTPException(400, "Nguồn mới không hợp lệ")
     remote = next(

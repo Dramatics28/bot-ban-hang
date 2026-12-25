@@ -223,9 +223,11 @@ async def cancel_pending_order(
 
 
 async def one_per_order(session: AsyncSession, product: Product) -> bool:
-    """Bot tự xử lý từng tài khoản: Link API → mỗi đơn đúng 1.
+    """Bot tự xử lý từng tài khoản: Link API, thuê OTP → mỗi đơn đúng 1.
     Hàng giao tay (admin gửi kết quả) mua được nhiều."""
-    return product.product_type == ProductType.API_ACCOUNT
+    return product.product_type == ProductType.API_ACCOUNT or (
+        product.product_type == ProductType.MANUAL_SERVICE and product.otp_service_id is not None
+    )
 
 
 async def create_pending_order(
