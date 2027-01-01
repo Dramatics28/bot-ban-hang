@@ -602,7 +602,7 @@ async def staff_order_detail(
         "".join(
             f"<tr><td>{html.escape(item.product_name_snapshot)}"
             f"<span class='subtle' style='display:block'>"
-            f"{item.warranty_days_snapshot} ngày bảo hành</span></td>"
+            f"{item.warranty_text} bảo hành</span></td>"
             f"<td>{item.quantity}</td><td>{_money(item.unit_price_vnd)}</td></tr>"
             for item in order.items
         )

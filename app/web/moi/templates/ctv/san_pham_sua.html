@@ -1,0 +1,20 @@
+{% extends "ctv/base.html" %}
+{% block body %}
+<div class="k-head"><div><a class="k-back" href="/partner/catalog">{{ I('right', 'ico sm') }}Sản phẩm</a><h1>{{ p.name }}</h1><p>Giá mới chỉ áp dụng cho đơn đặt sau khi lưu</p></div></div>
+<form class="k-form ctv-hep" method="post" action="/partner/products/{{ p.id }}/edit">{{ hidden() }}
+<section class="k-panel"><div class="k-pb k-form">
+  <div class="k-field"><label for="e-ten">Tên sản phẩm</label><input class="k-in" id="e-ten" name="name" value="{{ p.name }}" maxlength="255" required></div>
+  <div class="k-field"><label for="e-icon">Biểu tượng</label><input class="k-in" id="e-icon" name="icon_emoji" value="{{ p.icon_emoji or '' }}" maxlength="16"></div>
+  <div class="k-field"><label for="e-mt">Mô tả</label><textarea class="k-in" id="e-mt" name="description" maxlength="5000">{{ p.description or '' }}</textarea></div>
+  {% if links %}<div class="k-field"><label for="e-lai">Tiền lãi mỗi món (đ)</label><input class="k-in" id="e-lai" type="number" data-tien name="markup_vnd" min="0" max="1000000000" value="{{ markup }}" required>
+    <span class="hint">Giá lấy hàng hiện tại {{ p.cost_price_vnd|vnd }}, giá bán {{ p.price_vnd|vnd }}. Giá lấy hàng đổi thì giá bán tự đổi theo, giữ nguyên lãi.</span></div>
+  <div class="k-field"><span class="lb">Lấy hàng từ</span>{% for m, c in links %}<div class="ctv-src"><span><b>{{ c.display_name }}</b><small>{{ m.external_name }} · còn {{ m.supplier_stock }} · {{ m.supplier_price_vnd|vnd }}</small></span><a class="btn" href="/partner/nguon-api/{{ c.id }}?loc=da">Xem</a></div>{% endfor %}</div>
+  {% else %}<div class="k-field"><label for="e-gb">Giá bán (đ)</label><input class="k-in" id="e-gb" type="number" data-tien name="price_vnd" min="0" max="1000000000" value="{{ p.price_vnd }}" required></div>
+  <div class="k-field"><label for="e-gn">Giá nhập (đ)</label><input class="k-in" id="e-gn" type="number" data-tien name="cost_price_vnd" min="0" max="1000000000" value="{{ p.cost_price_vnd }}" required></div>{% endif %}
+  <div class="k-field"><label for="e-tt">Trạng thái</label><select id="e-tt" name="product_status"><option value="ACTIVE"{% if p.status.value == 'ACTIVE' %} selected{% endif %}>Đang bán</option><option value="HIDDEN"{% if p.status.value != 'ACTIVE' %} selected{% endif %}>Tạm ẩn</option></select></div>
+  {% if not auto %}<label class="k-check"><input type="checkbox" name="is_available" value="true"{% if p.is_available %} checked{% endif %}><span><b>Đang nhận đơn</b><small>Tắt khi bạn tạm nghỉ giao tay</small></span></label>{% endif %}
+  <label class="k-check"><input type="checkbox" name="show_on_shop_home" value="true"{% if p.show_on_shop_home %} checked{% endif %}><span><b>Hiện ngay ở trang đầu của bot</b></span></label>
+  <label class="k-check"><input type="checkbox" name="show_stock_stats" value="true"{% if p.show_stock_stats %} checked{% endif %}><span><b>Cho khách thấy số còn và đã bán</b></span></label>
+  <button class="btn primary" type="submit">Lưu sản phẩm</button>
+</div></section></form>
+{% endblock %}

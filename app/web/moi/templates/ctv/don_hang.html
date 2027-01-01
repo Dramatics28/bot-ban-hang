@@ -1,0 +1,15 @@
+{% extends "ctv/base.html" %}
+{% macro dong(x) %}<td><b>{{ x.o.order_code }}</b><small>{{ x.o.created_at|dt }}</small></td><td data-l="Hàng">{{ x.name }}{% if x.qty > 1 %} × {{ x.qty }}{% endif %}</td><td data-l="Khách">{{ x.who }}</td><td class="r" data-l="Thu"><b class="num">{{ x.total|vnd }}</b></td><td class="r" data-l="Tiền hàng"><span class="num">{{ x.cost|vnd }}</span></td>{% endmacro %}
+{% block body %}
+<div class="k-head"><div><h1>Đơn hàng</h1><p>200 đơn gần nhất từ bot của bạn</p></div></div>
+{% if review %}<section class="k-panel ctv-can"><div class="k-ph"><div><h2>Cần kiểm tra</h2><p>Khách đã trả tiền, chưa rõ đã lấy được hàng chưa</p></div></div>
+{% for x in review %}{% set job, conn = x.job %}<div class="ctv-don"><div><b>{{ x.o.order_code }}</b> · {{ x.name }}{% if x.qty > 1 %} × {{ x.qty }}{% endif %} · <span class="num">{{ x.total|vnd }}</span><small>Khách {{ x.who }} · {{ x.o.created_at|dt }} · lấy ở {{ conn.display_name }}</small></div>
+{% if conn.provider_code == CUSTOM %}<p>Mở trang của {{ conn.display_name }} xem đơn này đã mua chưa. Đã mua thì dán mã đơn bên đó để bot giao; chưa mua thì hoàn tiền cho khách.</p>
+<form class="ctv-hang" method="post" action="/partner/orders/{{ x.o.id }}/ma-don">{{ hidden() }}<input class="k-in" name="code" value="{{ job.supplier_order_code or '' }}" maxlength="64" required placeholder="Mã đơn bên API" aria-label="Mã đơn bên API" autocapitalize="none" autocomplete="off"><button class="btn primary" type="submit">Lấy hàng và giao</button></form>
+{% else %}<p>Shop chính đang xử lý. Có kết quả là bot tự giao hoặc tự hoàn tiền cho khách, bạn không cần làm gì.</p>{% endif %}
+<div class="ctv-nut"><form method="post" action="/partner/orders/{{ x.o.id }}/da-gui">{{ hidden() }}<button class="btn" type="submit" data-xn="Bạn đã tự gửi hàng cho khách?" data-xn-b="Đơn <b>{{ x.o.order_code }}</b> được ghi là đã giao. Bot không gửi gì thêm cho khách." data-xn-ok="Đã gửi">Tôi đã tự gửi</button></form>
+{% if conn.provider_code == CUSTOM %}<form method="post" action="/partner/orders/{{ x.o.id }}/hoan-tien">{{ hidden() }}<button class="btn danger" type="submit" data-xn="Hoàn tiền đơn {{ x.o.order_code }}?" data-xn-b="Cộng lại <b>{{ x.o.total_vnd|vnd }}</b> vào ví của khách ở shop bạn. Nếu bên API đã trừ tiền, bạn tự làm việc với bên đó." data-xn-ok="Hoàn tiền">Hoàn tiền</button></form>{% endif %}</div></div>{% endfor %}</section>{% endif %}
+<section class="k-panel">{% if rows %}<table class="k-tbl"><thead><tr><th>Mã đơn</th><th>Hàng</th><th>Khách</th><th class="r">Thu</th><th class="r">Tiền hàng</th><th>Trạng thái</th></tr></thead><tbody>
+{% for x in rows %}<tr>{{ dong(x) }}<td data-l="Trạng thái">{{ pill(x.st[0], x.st[1]) }}</td></tr>{% endfor %}</tbody></table>
+{% else %}<div class="k-empty">{{ I('order') }}<b>Chưa có đơn hàng</b></div>{% endif %}</section>
+{% endblock %}

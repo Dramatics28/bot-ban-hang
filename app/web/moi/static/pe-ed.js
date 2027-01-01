@@ -1,8 +1,8 @@
-// Ô soạn chữ có emoji, có định dạng 'txt'.
+// Ô soạn chữ có emoji — chuyển từ bản mẫu mockup-2026-12-05/pe-ed.js, thêm định dạng 'txt'.
 // Emoji nào cũng bấm được để gán ID emoji Premium (có nút Gỡ). Có ID: chấm tím nhỏ; chưa có: emoji thường.
 // Khung đứt chỉ cho ô chèn bằng nút "Chèn emoji Premium" mà chưa điền ID (class need).
 // Xuất: 'tg'  → HTML Telegram: <tg-emoji emoji-id="…">⚡</tg-emoji>, emoji thường làm dự phòng; <b>
-//       'spam'→ [⚡](emoji/<id>), **đậm**
+//       'spam'→ kiểu đăng nhóm: [⚡](emoji/<id>), **đậm**
 //       'plain'→ chữ thường (để đếm ký tự)
 //       'txt' → chữ thường như admin gõ, chỉ emoji Premium ghi bằng <tg-emoji> (server tự thoát chữ khi gửi)
 (function(){

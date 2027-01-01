@@ -1,4 +1,12 @@
+"""Trang làm việc của CTV (/partner), giao diện chung với /admin-moi (templates/ctv/).
+
+Mỗi truy vấn lọc theo principal.partner: CTV chỉ thấy bot, hàng, đơn, khách của chính mình. Nguồn
+API riêng, Shop chính và liên kết Telegram ở app/web/partner_sources.py.
+"""
+
 import asyncio
+import hashlib
+import hmac
 import html
 import re
 import secrets
@@ -16,6 +24,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.config import get_settings
 from app.core.security import decrypt_secret, encrypt_secret
 from app.db.session import get_session
 from app.models.audit import AuditLog
@@ -40,21 +49,42 @@ from app.models.organization import (
     PartnerStatus,
     PaymentAccount,
 )
+from app.models.partner_shop import PartnerShopLink
 from app.models.payment import Wallet, WalletLedger
+from app.models.supplier import (
+    SupplierConnection,
+    SupplierOrder,
+    SupplierOrderStatus,
+    SupplierPricingMode,
+    SupplierProduct,
+)
 from app.models.user import User
 from app.models.warranty import WarrantyRefund
 from app.services.admin_auth import hash_password, read_session_token, verify_password
 from app.services.admin_notifications import add_admin_notification
+from app.services.catalog import get_stock_count
 from app.services.catalog_icons import normalize_catalog_icon
 from app.services.notifications import (
     announce_new_product_if_ready,
     queue_stock_added_notifications,
 )
 from app.services.order_display import order_status_label
+from app.services.partner_shop import wallet_balance
 from app.services.payments import adjust_wallet
-from app.web.admin_ui import catalog_emoji_field, icon, order_badge, render_partner_page
+from app.services.shop_client import CUSTOM
+from app.services.supplier_orders import reprice_from_sources
+from app.web.moi.core import DEFAULT_PREFS, ENV, vnd
 
 router = APIRouter(prefix="/partner", tags=["partner"])
+LOGIN = "/admin-moi/dang-nhap"
+CSRF_COOKIE = "ctv_csrf"
+PAID = (OrderStatus.PAID, OrderStatus.FULFILLED)
+ORDER_TONE = {
+    OrderStatus.PENDING_PAYMENT: "warn",
+    OrderStatus.PAID: "warn",
+    OrderStatus.FULFILLED: "ok",
+    OrderStatus.PAID_OUT_OF_STOCK: "bad",
+}
 
 
 def catalog_icon_or_400(value: str) -> str | None:
@@ -79,7 +109,7 @@ async def require_partner(
         raise HTTPException(
             status_code=status.HTTP_303_SEE_OTHER,
             detail="Cần đăng nhập CTV",
-            headers={"Location": "/admin-moi/dang-nhap"},
+            headers={"Location": LOGIN},
         )
     account = await session.get(AdminAccount, identity.account_id)
     partner = await session.get(Partner, account.partner_id) if account else None
@@ -92,13 +122,92 @@ async def require_partner(
         raise HTTPException(
             status_code=status.HTTP_303_SEE_OTHER,
             detail="Tài khoản CTV đã bị tạm dừng",
-            headers={"Location": "/admin-moi/dang-nhap"},
+            headers={"Location": LOGIN},
         )
     return PartnerPrincipal(account=account, partner=partner)
 
 
-def money(value: int) -> str:
-    return f"{value:,}".replace(",", ".") + "đ"
+Principal = Annotated[PartnerPrincipal, Depends(require_partner)]
+Session = Annotated[AsyncSession, Depends(get_session)]
+
+
+def _token(nonce: str, principal: PartnerPrincipal) -> str:
+    message = f"ctv-csrf|{nonce}|{principal.account.id}".encode()
+    return hmac.new(get_settings().app_secret.encode(), message, hashlib.sha256).hexdigest()[:40]
+
+
+async def checked_partner(
+    request: Request, principal: Principal, csrf: Annotated[str, Form()] = ""
+) -> PartnerPrincipal:
+    """Mọi form POST của CTV: đang đăng nhập, còn hoạt động và mã CSRF đúng."""
+    nonce = request.cookies.get(CSRF_COOKIE, "")
+    if not nonce or not hmac.compare_digest(csrf.encode(), _token(nonce, principal).encode()):
+        raise HTTPException(403, "Phiên làm việc đã đổi, hãy tải lại trang rồi thử lại")
+    return principal
+
+
+Checked = Annotated[PartnerPrincipal, Depends(checked_partner)]
+
+
+def page(
+    request: Request, principal: PartnerPrincipal, template: str, title: str, section: str, **context
+) -> HTMLResponse:
+    nonce = request.cookies.get(CSRF_COOKIE) or secrets.token_urlsafe(24)
+    response = HTMLResponse(
+        ENV.get_template(f"ctv/{template}").render(
+            title=title, section=section, partner=principal.partner, account=principal.account,
+            csrf=_token(nonce, principal), prefs=DEFAULT_PREFS, **context,
+        ),
+        headers={"Cache-Control": "no-store", "Referrer-Policy": "same-origin"},
+    )
+    if not request.cookies.get(CSRF_COOKIE):
+        response.set_cookie(
+            CSRF_COOKIE, nonce, httponly=True, secure=get_settings().is_production,
+            samesite="strict", path="/partner",
+        )
+    return response
+
+
+def go(target: str, ok: str = "", loi: str = "") -> RedirectResponse:
+    """Về trang `target` kèm một dòng báo (moi.js hiện rồi tự bỏ khỏi địa chỉ)."""
+    path, _, frag = target.partition("#")
+    if ok or loi:
+        path += ("&" if "?" in path else "?") + ("ok=" + quote(ok) if ok else "loi=" + quote(loi))
+    return RedirectResponse(path + (f"#{frag}" if frag else ""), status_code=303)
+
+
+async def own_product(session: AsyncSession, principal: PartnerPrincipal, product_id) -> Product:
+    product = await session.get(Product, product_id)
+    if product is None or product.partner_id != principal.partner.id:
+        raise HTTPException(404, "Không tìm thấy sản phẩm")
+    return product
+
+
+async def own_categories(session: AsyncSession, principal: PartnerPrincipal) -> list[Category]:
+    return list(
+        await session.scalars(
+            select(Category)
+            .where(Category.partner_id == principal.partner.id)
+            .order_by(Category.sort_order, Category.name)
+        )
+    )
+
+
+async def links_of(session: AsyncSession, product_ids) -> dict[uuid.UUID, list[tuple]]:
+    """sản phẩm → [(liên kết, nguồn)] theo thứ tự ưu tiên; chỉ nguồn của chính CTV có hàng này."""
+    found: dict[uuid.UUID, list[tuple]] = {}
+    for mapping, connection in await session.execute(
+        select(SupplierProduct, SupplierConnection)
+        .join(SupplierConnection, SupplierConnection.id == SupplierProduct.supplier_id)
+        .join(Product, Product.id == SupplierProduct.product_id)
+        .where(
+            SupplierProduct.product_id.in_(product_ids),
+            SupplierConnection.partner_id == Product.partner_id,
+        )
+        .order_by(SupplierProduct.priority)
+    ):
+        found.setdefault(mapping.product_id, []).append((mapping, connection))
+    return found
 
 
 def slugify(value: str) -> str:
@@ -137,86 +246,54 @@ async def unique_partner_slug(session: AsyncSession, partner_id: uuid.UUID, valu
     return candidate
 
 
-@router.get("", response_class=HTMLResponse)
-async def partner_dashboard(
-    principal: Annotated[PartnerPrincipal, Depends(require_partner)],
-    session: Annotated[AsyncSession, Depends(get_session)],
-) -> HTMLResponse:
-    paid_statuses = (OrderStatus.PAID, OrderStatus.FULFILLED)
-    bot_count = int(
-        await session.scalar(
-            select(func.count(BotInstance.id)).where(BotInstance.partner_id == principal.partner.id)
+@router.get("")
+async def partner_dashboard(request: Request, principal: Principal, session: Session):
+    pid = principal.partner.id
+
+    async def count(model, *where) -> int:
+        return int(
+            await session.scalar(select(func.count(model.id)).where(model.partner_id == pid, *where))
+            or 0
         )
-        or 0
-    )
-    product_count = int(
-        await session.scalar(
-            select(func.count(Product.id)).where(Product.partner_id == principal.partner.id)
-        )
-        or 0
-    )
-    order_count = int(
-        await session.scalar(
-            select(func.count(Order.id)).where(Order.partner_id == principal.partner.id)
-        )
-        or 0
-    )
-    paid_items = list(
-        await session.scalars(
-            select(OrderItem)
-            .join(Order, Order.id == OrderItem.order_id)
-            .where(
-                Order.partner_id == principal.partner.id,
-                Order.status.in_(paid_statuses),
+
+    revenue, cost = (
+        await session.execute(
+            select(
+                func.coalesce(func.sum(OrderItem.unit_price_vnd * OrderItem.quantity), 0),
+                func.coalesce(func.sum(OrderItem.cost_price_vnd_snapshot * OrderItem.quantity), 0),
             )
+            .join(Order, Order.id == OrderItem.order_id)
+            .where(Order.partner_id == pid, Order.status.in_(PAID))
         )
-    )
-    revenue = sum(item.unit_price_vnd * item.quantity for item in paid_items)
-    refunded_total = int(
+    ).one()
+    refunded = int(
         await session.scalar(
             select(func.coalesce(func.sum(WarrantyRefund.amount_vnd), 0))
             .join(Order, Order.id == WarrantyRefund.order_id)
-            .where(
-                Order.partner_id == principal.partner.id, WarrantyRefund.transferred_at.is_not(None)
-            )
+            .where(Order.partner_id == pid, WarrantyRefund.transferred_at.is_not(None))
         )
         or 0
     )
-    revenue -= refunded_total
-    cost = sum(item.cost_price_vnd_snapshot * item.quantity for item in paid_items)
-    profit = revenue - cost
-    partner_share = sum(
-        max(0, item.unit_price_vnd - item.cost_price_vnd_snapshot)
-        * item.quantity
-        * item.profit_share_basis_points_snapshot
-        // 10_000
-        for item in paid_items
-    )
-    body = f"""<section class='page-head'><div><h1>Tổng quan CTV</h1>
-      <p>Doanh thu đã trừ {money(refunded_total)} hoàn bảo hành đã chuyển; không tự động cộng hoặc trừ tiền.</p></div></section>
-      <section class='metric-strip'><article class='metric'><span>Doanh thu</span>
-      <strong>{money(revenue)}</strong><small>{order_count} đơn đã tạo</small></article>
-      <article class='metric'><span>Giá vốn</span><strong>{money(cost)}</strong>
-      <small>Chụp lại theo từng đơn</small></article><article class='metric'><span>Lợi nhuận gộp</span>
-      <strong>{money(profit)}</strong><small>Chưa trừ chi phí vận hành</small></article>
-      <article class='metric'><span>Phần CTV báo cáo</span><strong>{money(partner_share)}</strong>
-      <small>Theo tỷ lệ từng sản phẩm</small></article></section>
-      <section class='surface section-gap'><header class='surface-head'><div><h2>Phạm vi của bạn</h2>
-      <p>Dữ liệu được tách khỏi các CTV khác</p></div></header><div class='ops-summary'>
-      <a href='/partner/bots'><strong>{bot_count}</strong><span>Bot</span></a>
-      <a href='/partner/catalog'><strong>{product_count}</strong><span>Sản phẩm</span></a>
-      <a href='/partner/orders'><strong>{order_count}</strong><span>Đơn hàng</span></a></div></section>"""
-    return HTMLResponse(
-        render_partner_page("Tổng quan", body, "dashboard", principal.partner.display_name)
+    link = await session.scalar(select(PartnerShopLink).where(PartnerShopLink.partner_id == pid))
+    user = await session.get(User, link.user_id) if link and link.user_id else None
+    bots = list(await session.scalars(select(BotInstance).where(BotInstance.partner_id == pid)))
+    return page(
+        request, principal, "tong_quan.html", "Tổng quan", "tong-quan",
+        revenue=int(revenue) - refunded, cost=int(cost), profit=int(revenue) - refunded - int(cost),
+        refunded=refunded, n_orders=await count(Order), n_products=await count(Product),
+        n_review=len(await review_jobs(session, principal)),
+        tele=user, wallet=await wallet_balance(session, user.id) if user else 0, bots=bots,
+        bot_waiting=bool(bots) and all(b.approval_status == BotApprovalStatus.PENDING for b in bots),
     )
 
 
-@router.get("/bots", response_class=HTMLResponse)
-async def partner_bots(
-    principal: Annotated[PartnerPrincipal, Depends(require_partner)],
-    session: Annotated[AsyncSession, Depends(get_session)],
-    created: bool = False,
-) -> HTMLResponse:
+@router.get("/menu")
+async def partner_menu(request: Request, principal: Principal):
+    return page(request, principal, "menu.html", "Menu", "menu")
+
+
+@router.get("/bots")
+async def partner_bots(request: Request, principal: Principal, session: Session):
     bots = list(
         await session.scalars(
             select(BotInstance)
@@ -224,81 +301,56 @@ async def partner_bots(
             .order_by(BotInstance.created_at.desc())
         )
     )
-    mapped_accounts = {
-        mapping.bot_instance_id: account
-        for mapping, account in (
-            await session.execute(
-                select(BotPaymentAccount, PaymentAccount)
-                .join(
-                    PaymentAccount,
-                    PaymentAccount.id == BotPaymentAccount.payment_account_id,
-                )
-                .join(BotInstance, BotInstance.id == BotPaymentAccount.bot_instance_id)
-                .where(
-                    BotInstance.partner_id == principal.partner.id,
-                    BotPaymentAccount.is_enabled.is_(True),
-                )
+    accounts = {
+        bot_id: account
+        for bot_id, account in await session.execute(
+            select(BotPaymentAccount.bot_instance_id, PaymentAccount)
+            .join(PaymentAccount, PaymentAccount.id == BotPaymentAccount.payment_account_id)
+            .join(BotInstance, BotInstance.id == BotPaymentAccount.bot_instance_id)
+            .where(
+                BotInstance.partner_id == principal.partner.id,
+                PaymentAccount.partner_id == principal.partner.id,  # không lộ tài khoản của shop
+                BotPaymentAccount.is_enabled.is_(True),
             )
-        ).all()
-    }
-    approval_labels = {
-        BotApprovalStatus.PENDING: ("Chờ chủ duyệt", "badge-warning"),
-        BotApprovalStatus.APPROVED: ("Đã duyệt", "badge-success"),
-        BotApprovalStatus.REJECTED: ("Bị từ chối", "badge-neutral"),
-    }
-    rows = (
-        "".join(
-            f"<tr><td><strong>{html.escape(bot.display_name)}</strong>"
-            f"<span class='subtle' style='display:block'>@{html.escape(bot.telegram_username or '—')}</span></td>"
-            f"<td><span class='badge {approval_labels[bot.approval_status][1]}'>"
-            f"{approval_labels[bot.approval_status][0]}</span></td>"
-            f"<td>{html.escape(mapped_accounts[bot.id].display_name) if bot.id in mapped_accounts else 'Chủ chưa cấp'}</td>"
-            f"<td>{'Đang nhận đơn' if bot.is_enabled and bot.approval_status == BotApprovalStatus.APPROVED else 'Chưa hoạt động'}</td></tr>"
-            for bot in bots
         )
-        or "<tr><td colspan='4' class='empty'>Chưa có bot. Thêm bot đầu tiên ở biểu mẫu phía trên.</td></tr>"
-    )
-    body = f"""<section class='page-head'><div><h1>Bot của tôi</h1>
-      <p>Bot mới cần chủ cửa hàng duyệt và cấp ngân hàng trước khi nhận đơn.</p></div></section>
-      {"<div class='notice'>Đã gửi bot cho chủ cửa hàng duyệt.</div>" if created else ""}
-      <section class='form-panel' style='max-width:880px'><h2>Thêm bot</h2>
-      <form class='form-grid' method='post' action='/partner/bots'>
-      <div class='field'><label for='partner-bot-name'>Tên gợi nhớ</label>
-      <input id='partner-bot-name' name='display_name' maxlength='120' required></div>
-      <div class='field'><label for='partner-bot-username'>Username Telegram</label>
-      <input id='partner-bot-username' name='telegram_username' minlength='5' maxlength='64' required></div>
-      <div class='field field-full'><label for='partner-bot-token'>Token BotFather</label>
-      <input id='partner-bot-token' type='password' name='bot_token' minlength='20'
-      maxlength='255' autocomplete='new-password' required>
-      <span class='field-hint'>Token được mã hóa và không hiển thị lại.</span></div>
-      <div class='form-actions'><button class='btn btn-primary' type='submit'>Gửi duyệt bot</button></div>
-      </form></section><section class='surface section-gap'><div class='table-wrap'><table>
-      <thead><tr><th>Bot</th><th>Duyệt</th><th>Ngân hàng</th><th>Hoạt động</th></tr></thead>
-      <tbody>{rows}</tbody></table></div></section>"""
-    return HTMLResponse(
-        render_partner_page("Bot của tôi", body, "bots", principal.partner.display_name)
+    }
+    states = {
+        BotApprovalStatus.PENDING: ("warn", "Chờ duyệt"),
+        BotApprovalStatus.REJECTED: ("bad", "Bị từ chối"),
+    }
+    return page(
+        request, principal, "bot.html", "Bot của tôi", "bot",
+        rows=[
+            {
+                "b": b,
+                "st": states.get(b.approval_status)
+                or (("ok", "Đang bán") if b.is_enabled else ("idle", "Đang tắt")),
+                "bank": accounts.get(b.id),
+            }
+            for b in bots
+        ],
     )
 
 
 @router.post("/bots")
 async def create_partner_bot(
-    principal: Annotated[PartnerPrincipal, Depends(require_partner)],
-    session: Annotated[AsyncSession, Depends(get_session)],
+    principal: Checked,
+    session: Session,
     display_name: Annotated[str, Form(min_length=1, max_length=120)],
     telegram_username: Annotated[str, Form(min_length=5, max_length=64)],
     bot_token: Annotated[str, Form(min_length=20, max_length=255)],
 ) -> RedirectResponse:
     normalized_username = telegram_username.strip().removeprefix("@")
     if not re.fullmatch(r"[A-Za-z0-9_]{5,64}", normalized_username):
-        raise HTTPException(400, "Username bot không đúng định dạng Telegram")
+        return go("/partner/bots", loi="Username bot không đúng định dạng Telegram")
     try:
         telegram_bot_id = int(bot_token.strip().split(":", 1)[0])
-    except (ValueError, IndexError) as exc:
-        raise HTTPException(400, "Token BotFather không đúng định dạng") from exc
+    except (ValueError, IndexError):
+        return go("/partner/bots", loi="Token BotFather không đúng định dạng")
     if await session.scalar(
         select(BotInstance).where(BotInstance.telegram_bot_id == telegram_bot_id)
     ):
-        raise HTTPException(400, "Bot này đã tồn tại trong hệ thống")
+        return go("/partner/bots", loi="Bot này đã có trong hệ thống")
     bot = BotInstance(
         store_id=principal.partner.store_id,
         partner_id=principal.partner.id,
@@ -343,22 +395,11 @@ async def create_partner_bot(
         )
     )
     await session.commit()
-    return RedirectResponse("/partner/bots?created=1", status_code=status.HTTP_303_SEE_OTHER)
+    return go("/partner/bots", ok="Đã gửi bot, chờ duyệt")
 
 
-@router.get("/catalog", response_class=HTMLResponse)
-async def partner_catalog(
-    principal: Annotated[PartnerPrincipal, Depends(require_partner)],
-    session: Annotated[AsyncSession, Depends(get_session)],
-    notice: str = "",
-) -> HTMLResponse:
-    categories = list(
-        await session.scalars(
-            select(Category)
-            .where(Category.partner_id == principal.partner.id)
-            .order_by(Category.name)
-        )
-    )
+@router.get("/catalog")
+async def partner_catalog(request: Request, principal: Principal, session: Session):
     products = list(
         await session.scalars(
             select(Product)
@@ -367,95 +408,33 @@ async def partner_catalog(
             .order_by(Product.created_at.desc())
         )
     )
-    stocks = {
-        product.id: int(
-            await session.scalar(
-                select(func.count(InventoryItem.id)).where(
-                    InventoryItem.product_id == product.id,
-                    InventoryItem.status == InventoryStatus.AVAILABLE,
-                )
-            )
-            or 0
-        )
-        for product in products
-    }
-    options = "".join(
-        f"<option value='{category.id}'>{html.escape(category.name)}</option>"
-        for category in categories
-    )
-    rows = (
-        "".join(
-            f"<tr><td><strong>{html.escape(product.icon_emoji or '🛒')} {html.escape(product.name)}</strong><span class='subtle' style='display:block'>"
-            f"{html.escape(product.category.icon_emoji or '📁')} {html.escape(product.category.name)}</span></td><td>{money(product.price_vnd)}</td>"
-            f"<td>{money(product.cost_price_vnd)}</td><td>{money(product.price_vnd - product.cost_price_vnd)}</td>"
-            f"<td>{(product.profit_share_basis_points if product.profit_share_basis_points is not None else principal.partner.commission_basis_points) / 100:g}%</td>"
-            f"<td>{stocks[product.id] if product.product_type == ProductType.AUTO_STOCK else 'Dịch vụ'}</td>"
-            f"<td><div class='row-actions'><a class='table-action' href='/partner/products/{product.id}/edit'>Sửa</a>"
-            f"""{'<a class="table-action" href="/partner/products/' + str(product.id) + '/inventory">Nhập kho</a>' if product.product_type == ProductType.AUTO_STOCK else ''}"""
-            f"</div></td></tr>"
-            for product in products
-        )
-        or "<tr><td colspan='7' class='empty'>Chưa có sản phẩm.</td></tr>"
-    )
-    body = f"""<section class='page-head'><div><h1>Sản phẩm</h1>
-      <p>Bạn tự đặt giá bán, giá nhập và tỷ lệ báo cáo. Dữ liệu giao tự động nằm tại menu Kho hàng.</p></div></section>
-      {f"<div class='notice'>{html.escape(notice)}</div>" if notice else ""}
-      <div class='forms-grid'><section class='form-panel'><h2>Thêm danh mục</h2>
-      <form class='form-grid' method='post' action='/partner/categories'>
-      <div class='field field-full'><label for='partner-category-name'>Tên danh mục</label>
-      <input id='partner-category-name' name='name' maxlength='255' required></div>
-      {catalog_emoji_field("partner-category-icon", None, category=True)}
-      <div class='form-actions'><button class='btn' type='submit'>Thêm danh mục</button></div></form></section>
-      <section class='form-panel'><h2>Thêm sản phẩm</h2>
-      {"<p>Hãy tạo danh mục trước khi thêm sản phẩm.</p>" if not categories else ""}
-      <form class='form-grid' method='post' action='/partner/products'>
-      <div class='field'><label for='partner-product-category'>Danh mục</label>
-      <select id='partner-product-category' name='category_id' required>{options}</select></div>
-      <div class='field'><label for='partner-product-name'>Tên sản phẩm</label>
-      <input id='partner-product-name' name='name' maxlength='255' required></div>
-      {catalog_emoji_field("partner-product-icon", None)}
-      <div class='field field-full'><label for='partner-product-description'>Mô tả</label>
-      <textarea id='partner-product-description' name='description' maxlength='5000'></textarea>
-      <span class='field-hint'>Có thể dùng emoji trực tiếp trong từng dòng mô tả.</span></div>
-      <div class='field'><label for='partner-product-price'>Giá bán</label>
-      <input id='partner-product-price' type='number' name='price_vnd' min='0' required></div>
-      <div class='field'><label for='partner-product-cost'>Giá nhập mặc định</label>
-      <input id='partner-product-cost' type='number' name='cost_price_vnd' min='0' required></div>
-      <div class='field'><label for='partner-product-share'>CTV hưởng trên lợi nhuận (%)</label>
-      <input id='partner-product-share' type='number' name='profit_share_percent' min='0' max='100'
-      step='0.01' value='{principal.partner.commission_basis_points / 100:g}' required></div>
-      <div class='field'><label for='partner-product-type'>Hình thức</label><select id='partner-product-type'
-      name='product_type'><option value='AUTO_STOCK'>Giao tự động</option>
-      <option value='MANUAL_SERVICE'>Dịch vụ thủ công</option></select></div>
-      <label class='switch-row field-full'><input type='checkbox' name='show_on_shop_home' value='true'>
-      <span><strong>Hiện ngay ở Mua hàng</strong><small>Nếu tắt, sản phẩm nằm trong danh mục.</small></span></label>
-      <label class='switch-row field-full'><input type='checkbox' name='show_stock_stats' value='true' checked>
-      <span><strong>Hiện số còn và đã bán trên bot</strong><small>Đã bán chỉ tính đơn đã giao.</small></span></label>
-      <div class='field-hint field-full' id='partner-automatic-note'>Giao tự động lấy trạng thái còn hàng từ Kho hàng; không có công tắc nhận đơn thủ công.</div>
-      <label class='switch-row field-full' id='partner-manual-setting' hidden>
-      <input type='checkbox' name='is_available' value='true' checked><span><strong>Đang nhận đơn dịch vụ</strong>
-      <small>Chỉ áp dụng cho sản phẩm cần CTV xử lý thủ công sau thanh toán.</small></span></label>
-      <div class='form-actions'><button class='btn btn-primary' type='submit' {"disabled" if not categories else ""}>Thêm sản phẩm</button></div>
-      </form></section></div><section class='surface section-gap'><div class='table-wrap'><table>
-      <thead><tr><th>Sản phẩm</th><th>Giá bán</th><th>Giá nhập</th><th>Lãi dự kiến</th>
-      <th>Chia CTV</th><th>Kho</th><th>Thao tác</th></tr></thead><tbody>{rows}</tbody></table></div></section>
-      <script>(()=>{{const type=document.getElementById('partner-product-type');
-      const manual=document.getElementById('partner-manual-setting');
-      const automatic=document.getElementById('partner-automatic-note');
-      const sync=()=>{{const isManual=type.value==='MANUAL_SERVICE';manual.hidden=!isManual;
-      automatic.hidden=isManual;}};type.addEventListener('change',sync);sync();}})();</script>"""
-    return HTMLResponse(
-        render_partner_page("Sản phẩm", body, "catalog", principal.partner.display_name)
+    links = await links_of(session, [p.id for p in products])
+    return page(
+        request, principal, "san_pham.html", "Sản phẩm", "san-pham",
+        categories=await own_categories(session, principal),
+        rows=[
+            {
+                "p": p,
+                "auto": p.product_type == ProductType.AUTO_STOCK,
+                "stock": await get_stock_count(session, p.id)
+                if p.product_type == ProductType.AUTO_STOCK else None,
+                "sources": [c.display_name for _, c in links.get(p.id, [])],
+                "active": p.status == ProductStatus.ACTIVE,
+            }
+            for p in products
+        ],
     )
 
 
 @router.post("/categories")
 async def create_partner_category(
-    principal: Annotated[PartnerPrincipal, Depends(require_partner)],
-    session: Annotated[AsyncSession, Depends(get_session)],
+    principal: Checked,
+    session: Session,
     name: Annotated[str, Form(min_length=1, max_length=255)],
     icon_emoji: Annotated[str, Form(max_length=16)] = "",
 ) -> RedirectResponse:
+    if not name.strip():
+        return go("/partner/catalog", loi="Nhập tên danh mục")
     category = Category(
         store_id=principal.partner.store_id,
         partner_id=principal.partner.id,
@@ -466,18 +445,17 @@ async def create_partner_category(
     )
     session.add(category)
     await session.commit()
-    return RedirectResponse("/partner/catalog", status_code=status.HTTP_303_SEE_OTHER)
+    return go("/partner/catalog", ok="Đã thêm danh mục")
 
 
 @router.post("/products")
 async def create_partner_product(
-    principal: Annotated[PartnerPrincipal, Depends(require_partner)],
-    session: Annotated[AsyncSession, Depends(get_session)],
+    principal: Checked,
+    session: Session,
     category_id: Annotated[uuid.UUID, Form()],
     name: Annotated[str, Form(min_length=1, max_length=255)],
     price_vnd: Annotated[int, Form(ge=0)],
     cost_price_vnd: Annotated[int, Form(ge=0)],
-    profit_share_percent: Annotated[float, Form(ge=0, le=100)],
     icon_emoji: Annotated[str, Form(max_length=16)] = "",
     product_type: Annotated[ProductType, Form()] = ProductType.AUTO_STOCK,
     description: Annotated[str, Form(max_length=5000)] = "",
@@ -486,7 +464,7 @@ async def create_partner_product(
     is_available: Annotated[bool, Form()] = False,
 ) -> RedirectResponse:
     if product_type == ProductType.API_ACCOUNT:
-        raise HTTPException(400, "Sản phẩm API tài khoản chỉ cấu hình tại trang quản trị")
+        raise HTTPException(400, "Loại sản phẩm không hợp lệ")
     category = await session.get(Category, category_id)
     if category is None or category.partner_id != principal.partner.id:
         raise HTTPException(400, "Danh mục không thuộc tài khoản CTV")
@@ -499,7 +477,6 @@ async def create_partner_product(
         description=description.strip(),
         price_vnd=price_vnd,
         cost_price_vnd=cost_price_vnd,
-        profit_share_basis_points=round(profit_share_percent * 100),
         product_type=product_type,
         status=ProductStatus.ACTIVE,
         is_available=True if product_type == ProductType.AUTO_STOCK else is_available,
@@ -520,73 +497,56 @@ async def create_partner_product(
         )
     )
     await session.commit()
-    return RedirectResponse(
-        "/partner/catalog?notice=Sản phẩm đã được thêm.",
-        status_code=status.HTTP_303_SEE_OTHER,
-    )
+    return go("/partner/catalog", ok="Đã thêm sản phẩm")
 
 
-@router.get("/products/{product_id}/edit", response_class=HTMLResponse)
+@router.get("/products/{product_id}/edit")
 async def edit_partner_product_page(
-    product_id: uuid.UUID,
-    principal: Annotated[PartnerPrincipal, Depends(require_partner)],
-    session: Annotated[AsyncSession, Depends(get_session)],
-) -> HTMLResponse:
-    product = await session.get(Product, product_id)
-    if product is None or product.partner_id != principal.partner.id:
-        raise HTTPException(404, "Không tìm thấy sản phẩm")
-    body = f"""<section class='page-head compact-head'><div><a class='back-link'
-      href='/partner/catalog'>← Sản phẩm & kho</a><h1>Sửa sản phẩm</h1>
-      <p>Giá mới không làm thay đổi báo cáo của các đơn cũ.</p></div></section>
-      <section class='form-panel' style='max-width:820px'><form class='form-grid' method='post'
-      action='/partner/products/{product.id}/edit'><div class='field field-full'>
-      <label for='edit-partner-name'>Tên sản phẩm</label><input id='edit-partner-name' name='name'
-      value='{html.escape(product.name)}' maxlength='255' required></div>
-      {catalog_emoji_field("edit-partner-icon", product.icon_emoji)}
-      <div class='field'><label for='edit-partner-price'>Giá bán</label><input id='edit-partner-price'
-      type='number' name='price_vnd' min='0' value='{product.price_vnd}' required></div>
-      <div class='field'><label for='edit-partner-cost'>Giá nhập mặc định</label><input id='edit-partner-cost'
-      type='number' name='cost_price_vnd' min='0' value='{product.cost_price_vnd}' required></div>
-      <div class='field'><label for='edit-partner-share'>CTV hưởng trên lợi nhuận (%)</label>
-      <input id='edit-partner-share' type='number' name='profit_share_percent' min='0' max='100'
-      step='0.01' value='{(product.profit_share_basis_points or 0) / 100:g}' required></div>
-      <div class='field'><label for='edit-partner-status'>Trạng thái</label><select
-      id='edit-partner-status' name='product_status'><option value='ACTIVE'{" selected" if product.status == ProductStatus.ACTIVE else ""}>Đang bán</option>
-      <option value='HIDDEN'{" selected" if product.status == ProductStatus.HIDDEN else ""}>Tạm ẩn</option></select></div>
-      {"<div class='field-hint field-full'>Tồn kho quyết định trạng thái còn hàng; sản phẩm giao tự động không có công tắc nhận đơn thủ công.</div>" if product.product_type == ProductType.AUTO_STOCK else f"<label class='switch-row field-full'><input type='checkbox' name='is_available' value='true' {'checked' if product.is_available else ''}><span><strong>Đang nhận đơn dịch vụ</strong><small>Tắt khi tạm ngừng xử lý thủ công.</small></span></label>"}
-      <label class='switch-row field-full'><input type='checkbox' name='show_stock_stats' value='true'
-      {"checked" if product.show_stock_stats else ""}><span><strong>Hiện số còn và đã bán trên bot</strong>
-      <small>Đã bán chỉ tính đơn đã giao.</small></span></label>
-      <div class='form-actions'><button class='btn btn-primary' type='submit'>Lưu sản phẩm</button></div>
-      </form></section>"""
-    return HTMLResponse(
-        render_partner_page("Sửa sản phẩm", body, "catalog", principal.partner.display_name)
+    product_id: uuid.UUID, request: Request, principal: Principal, session: Session
+):
+    product = await own_product(session, principal, product_id)
+    links = (await links_of(session, [product.id])).get(product.id, [])
+    return page(
+        request, principal, "san_pham_sua.html", product.name, "san-pham",
+        p=product, auto=product.product_type == ProductType.AUTO_STOCK, links=links,
+        markup=links[0][0].markup_value if links else 0,
     )
 
 
 @router.post("/products/{product_id}/edit")
 async def update_partner_product(
     product_id: uuid.UUID,
-    principal: Annotated[PartnerPrincipal, Depends(require_partner)],
-    session: Annotated[AsyncSession, Depends(get_session)],
+    principal: Checked,
+    session: Session,
     name: Annotated[str, Form(min_length=1, max_length=255)],
-    price_vnd: Annotated[int, Form(ge=0)],
-    cost_price_vnd: Annotated[int, Form(ge=0)],
-    profit_share_percent: Annotated[float, Form(ge=0, le=100)],
     product_status: Annotated[ProductStatus, Form()],
+    price_vnd: Annotated[int, Form(ge=0, le=1_000_000_000)] = 0,
+    cost_price_vnd: Annotated[int, Form(ge=0, le=1_000_000_000)] = 0,
+    markup_vnd: Annotated[int, Form(ge=0, le=1_000_000_000)] = 0,
+    description: Annotated[str | None, Form(max_length=5000)] = None,
+    show_on_shop_home: Annotated[bool, Form()] = False,
     icon_emoji: Annotated[str | None, Form(max_length=16)] = None,
     is_available: Annotated[bool, Form()] = False,
     show_stock_stats: Annotated[bool, Form()] = False,
 ) -> RedirectResponse:
-    product = await session.get(Product, product_id)
-    if product is None or product.partner_id != principal.partner.id:
-        raise HTTPException(404, "Không tìm thấy sản phẩm")
-    product.name = name.strip()
+    product = await own_product(session, principal, product_id)
+    if product_status not in (ProductStatus.ACTIVE, ProductStatus.HIDDEN):
+        raise HTTPException(400, "Trạng thái không hợp lệ")
+    product.name = name.strip() or product.name
     if icon_emoji is not None:
         product.icon_emoji = catalog_icon_or_400(icon_emoji)
-    product.price_vnd = price_vnd
-    product.cost_price_vnd = cost_price_vnd
-    product.profit_share_basis_points = round(profit_share_percent * 100)
+    links = (await links_of(session, [product.id])).get(product.id, [])
+    if links:  # giá bán = giá lấy hàng + tiền lãi, tự đổi theo nguồn
+        for mapping, _ in links:
+            mapping.pricing_mode = SupplierPricingMode.FIXED
+            mapping.markup_value = markup_vnd
+        await session.flush()
+        await reprice_from_sources(session, product, links[0][0])
+    else:
+        product.price_vnd, product.cost_price_vnd = price_vnd, cost_price_vnd
+    if description is not None:
+        product.description = description.strip()
+    product.show_on_shop_home = show_on_shop_home
     product.status = product_status
     product.is_available = True if product.product_type == ProductType.AUTO_STOCK else is_available
     product.show_stock_stats = show_stock_stats
@@ -595,58 +555,37 @@ async def update_partner_product(
         session, product=product, created_by=principal.account.username
     )
     await session.commit()
-    return RedirectResponse(
-        "/partner/catalog?notice=Đã cập nhật sản phẩm.",
-        status_code=status.HTTP_303_SEE_OTHER,
-    )
+    return go("/partner/catalog", ok="Đã lưu sản phẩm")
 
 
-@router.get("/products/{product_id}/inventory", response_class=HTMLResponse)
+@router.get("/products/{product_id}/inventory")
 async def partner_inventory_page(
-    product_id: uuid.UUID,
-    principal: Annotated[PartnerPrincipal, Depends(require_partner)],
-    session: Annotated[AsyncSession, Depends(get_session)],
-) -> HTMLResponse:
-    product = await session.get(Product, product_id)
-    if (
-        product is None
-        or product.partner_id != principal.partner.id
-        or product.product_type != ProductType.AUTO_STOCK
-    ):
+    product_id: uuid.UUID, request: Request, principal: Principal, session: Session
+):
+    product = await own_product(session, principal, product_id)
+    if product.product_type != ProductType.AUTO_STOCK:
         raise HTTPException(404, "Không tìm thấy kho sản phẩm")
-    available = int(
-        await session.scalar(
-            select(func.count(InventoryItem.id)).where(
-                InventoryItem.product_id == product.id,
-                InventoryItem.status == InventoryStatus.AVAILABLE,
-            )
-        )
-        or 0
-    )
-    body = f"""<section class='page-head'><div><a class='back-link' href='/partner/inventory'>
-      ← Kho hàng</a><h1>Nhập kho</h1><p>{html.escape(product.name)} · còn {available}</p></div></section>
-      <section class='form-panel' style='max-width:760px'><form class='form-grid' method='post'
-      action='/partner/products/{product.id}/inventory'><div class='field'>
-      <label for='inventory-cost'>Giá nhập của lô này</label><input id='inventory-cost' type='number'
-      name='cost_vnd' min='0' value='{product.cost_price_vnd}' required></div>
-      <div class='field field-full'><label for='inventory-lines'>Dữ liệu giao hàng</label>
-      <textarea id='inventory-lines' name='payloads' rows='12' required></textarea>
-      <span class='field-hint'>Mỗi dòng là một tài khoản hoặc mã; dữ liệu được mã hóa trước khi lưu.
-      Bot tự thông báo có hàng mới cho khách đang bật nhận tin.</span></div>
-      <div class='form-actions'><button class='btn btn-primary' type='submit'>{icon("upload", 18)} Nhập kho</button></div>
-      </form></section>"""
-    return HTMLResponse(
-        render_partner_page("Nhập kho", body, "inventory", principal.partner.display_name)
+    return page(
+        request, principal, "nhap_kho.html", "Nhập kho", "kho", p=product,
+        linked=bool((await links_of(session, [product.id])).get(product.id)),
+        available=int(
+            await session.scalar(
+                select(func.count(InventoryItem.id)).where(
+                    InventoryItem.product_id == product.id,
+                    InventoryItem.status == InventoryStatus.AVAILABLE,
+                )
+            ) or 0
+        ),
     )
 
 
 @router.post("/products/{product_id}/inventory")
 async def import_partner_inventory(
     product_id: uuid.UUID,
-    principal: Annotated[PartnerPrincipal, Depends(require_partner)],
-    session: Annotated[AsyncSession, Depends(get_session)],
-    payloads: Annotated[str, Form(min_length=1)],
-    cost_vnd: Annotated[int, Form(ge=0)],
+    principal: Checked,
+    session: Session,
+    payloads: Annotated[str, Form(min_length=1, max_length=1_000_000)],
+    cost_vnd: Annotated[int, Form(ge=0, le=1_000_000_000)],
 ) -> RedirectResponse:
     product = await session.get(Product, product_id)
     if (
@@ -655,7 +594,12 @@ async def import_partner_inventory(
         or product.product_type != ProductType.AUTO_STOCK
     ):
         raise HTTPException(404, "Không tìm thấy kho sản phẩm")
+    back = f"/partner/products/{product.id}/inventory"
+    if (await links_of(session, [product.id])).get(product.id):
+        return go(back, loi="Sản phẩm này đang tự lấy hàng từ API, không cần nhập kho")
     lines = [line.strip() for line in payloads.splitlines() if line.strip()]
+    if not 0 < len(lines) <= 5000:
+        return go(back, loi="Mỗi lần nhập từ 1 đến 5.000 dòng")
     session.add_all(
         [
             InventoryItem(
@@ -675,17 +619,11 @@ async def import_partner_inventory(
             session, product=product, added_count=len(lines), created_by=principal.account.username
         )
     await session.commit()
-    return RedirectResponse(
-        "/partner/inventory",
-        status_code=status.HTTP_303_SEE_OTHER,
-    )
+    return go("/partner/inventory", ok=f"Đã nhập {len(lines)} dòng vào kho")
 
 
-@router.get("/inventory", response_class=HTMLResponse)
-async def partner_inventory_overview(
-    principal: Annotated[PartnerPrincipal, Depends(require_partner)],
-    session: Annotated[AsyncSession, Depends(get_session)],
-) -> HTMLResponse:
+@router.get("/inventory")
+async def partner_inventory_overview(request: Request, principal: Principal, session: Session):
     products = list(
         await session.scalars(
             select(Product)
@@ -697,97 +635,88 @@ async def partner_inventory_overview(
             .order_by(Product.name)
         )
     )
-    counts = {
-        product.id: dict(
-            (
-                await session.execute(
-                    select(InventoryItem.status, func.count(InventoryItem.id))
-                    .where(InventoryItem.product_id == product.id)
-                    .group_by(InventoryItem.status)
-                )
-            ).all()
+    counts: dict = {}
+    for product_id, state, n in await session.execute(
+        select(InventoryItem.product_id, InventoryItem.status, func.count(InventoryItem.id))
+        .join(Product, Product.id == InventoryItem.product_id)
+        .where(Product.partner_id == principal.partner.id)
+        .group_by(InventoryItem.product_id, InventoryItem.status)
+    ):
+        counts.setdefault(product_id, {})[state.value] = n
+    links = await links_of(session, [p.id for p in products])
+    return page(
+        request, principal, "kho.html", "Kho hàng", "kho",
+        rows=[{"p": p, "n": counts.get(p.id, {}), "linked": p.id in links} for p in products],
+    )
+
+
+async def review_jobs(session: AsyncSession, principal: PartnerPrincipal) -> dict:
+    """Đơn đã trả tiền mà chưa rõ kết quả lấy hàng: đơn → (việc lấy hàng, nguồn của CTV)."""
+    return {
+        job.order_id: (job, connection)
+        for job, connection in await session.execute(
+            select(SupplierOrder, SupplierConnection)
+            .join(Order, Order.id == SupplierOrder.order_id)
+            .join(SupplierConnection, SupplierConnection.id == SupplierOrder.supplier_id)
+            .where(
+                Order.partner_id == principal.partner.id,
+                SupplierConnection.partner_id == principal.partner.id,
+                SupplierOrder.status == SupplierOrderStatus.REVIEW,
+            )
         )
-        for product in products
     }
-    rows = (
-        "".join(
-            f"<tr><td><strong>{html.escape(product.name)}</strong>"
-            f"<span class='subtle' style='display:block'>{html.escape(product.category.name)}</span></td>"
-            f"<td><strong>{counts[product.id].get(InventoryStatus.AVAILABLE, 0)}</strong></td>"
-            f"<td>{counts[product.id].get(InventoryStatus.RESERVED, 0)}</td>"
-            f"<td>{counts[product.id].get(InventoryStatus.SOLD, 0)}</td>"
-            f"<td><a class='btn' href='/partner/products/{product.id}/inventory'>Nhập thêm</a></td></tr>"
-            for product in products
-        )
-        or "<tr><td colspan='5' class='empty'>Chưa có sản phẩm giao tự động.</td></tr>"
-    )
-    body = f"""<section class='page-head'><div><h1>Kho hàng</h1>
-      <p>Kho chỉ chứa dữ liệu cho sản phẩm giao tự động và được tách riêng theo tài khoản CTV.</p></div></section>
-      <section class='surface'><header class='surface-head'><div><h2>Tồn kho của bạn</h2>
-      <p>Sản phẩm hết dữ liệu tự chuyển sang trạng thái hết hàng.</p></div>
-      <a class='btn' href='/partner/catalog'>Quản lý sản phẩm</a></header><div class='table-wrap'><table>
-      <thead><tr><th>Sản phẩm</th><th>Có thể giao</th><th>Đang giữ</th><th>Đã bán</th>
-      <th>Thao tác</th></tr></thead><tbody>{rows}</tbody></table></div></section>"""
-    return HTMLResponse(
-        render_partner_page("Kho hàng", body, "inventory", principal.partner.display_name)
-    )
 
 
-@router.get("/orders", response_class=HTMLResponse)
-async def partner_orders(
-    principal: Annotated[PartnerPrincipal, Depends(require_partner)],
-    session: Annotated[AsyncSession, Depends(get_session)],
-) -> HTMLResponse:
-    orders = list(
-        await session.scalars(
-            select(Order)
-            .options(selectinload(Order.items), selectinload(Order.user))
-            .where(Order.partner_id == principal.partner.id)
-            .order_by(Order.created_at.desc())
-            .limit(200)
-        )
+@router.get("/orders")
+async def partner_orders(request: Request, principal: Principal, session: Session):
+    waiting = await review_jobs(session, principal)
+    base = (
+        select(Order)
+        .options(selectinload(Order.items), selectinload(Order.user))
+        .where(Order.partner_id == principal.partner.id)
+        .order_by(Order.created_at.desc())
     )
-    refunds_by_order = (
-        dict(
-            (
-                await session.execute(
-                    select(WarrantyRefund.order_id, func.sum(WarrantyRefund.amount_vnd))
-                    .where(
-                        WarrantyRefund.transferred_at.is_not(None),
-                        WarrantyRefund.order_id.in_([order.id for order in orders]),
-                    )
-                    .group_by(WarrantyRefund.order_id)
+    orders = list(await session.scalars(base.limit(200)))
+    shown = {o.id for o in orders}
+    if older := [x for x in waiting if x not in shown]:
+        orders += list(await session.scalars(base.where(Order.id.in_(older))))
+    refunds = dict(
+        (
+            await session.execute(
+                select(WarrantyRefund.order_id, func.sum(WarrantyRefund.amount_vnd))
+                .where(
+                    WarrantyRefund.transferred_at.is_not(None),
+                    WarrantyRefund.order_id.in_([o.id for o in orders]),
                 )
-            ).all()
-        )
-        if orders
-        else {}
+                .group_by(WarrantyRefund.order_id)
+            )
+        ).all()
     )
-    rows = (
-        "".join(
-            f"<tr><td><strong>{order.order_code}</strong></td><td>"
-            f"{html.escape(order.items[0].product_name_snapshot if order.items else '—')}</td>"
-            f"<td>{html.escape(order.user.telegram_username or str(order.user.telegram_user_id))}</td>"
-            f"<td>{money(order.total_vnd - int(refunds_by_order.get(order.id, 0)))}</td><td>{money(sum(item.cost_price_vnd_snapshot * item.quantity for item in order.items))}</td>"
-            f"<td><span class='badge {'badge-success' if order.status in (OrderStatus.PAID, OrderStatus.FULFILLED) else 'badge-neutral'}'>{order_status_label(order.status)}</span></td></tr>"
-            for order in orders
-        )
-        or "<tr><td colspan='6' class='empty'>Chưa có đơn hàng.</td></tr>"
-    )
-    body = f"""<section class='page-head'><div><h1>Đơn hàng</h1>
-      <p>Chỉ hiển thị đơn phát sinh từ sản phẩm và bot thuộc tài khoản của bạn.</p></div></section>
-      <section class='surface'><div class='table-wrap'><table><thead><tr><th>Mã đơn</th>
-      <th>Sản phẩm</th><th>Khách</th><th>Doanh thu</th><th>Giá vốn</th><th>Trạng thái</th>
-      </tr></thead><tbody>{rows}</tbody></table></div></section>"""
-    return HTMLResponse(
-        render_partner_page("Đơn hàng", body, "orders", principal.partner.display_name)
+    rows = [
+        {
+            "o": o,
+            "name": o.items[0].product_name_snapshot if o.items else "—",
+            "qty": o.items[0].quantity if o.items else 1,
+            "who": "@" + o.user.telegram_username if o.user.telegram_username
+            else o.user.telegram_user_id,
+            "total": o.total_vnd - int(refunds.get(o.id, 0)),
+            "cost": sum(i.cost_price_vnd_snapshot * i.quantity for i in o.items),
+            "st": (ORDER_TONE.get(o.status, "idle"), order_status_label(o.status)),
+            "job": waiting.get(o.id),
+        }
+        for o in orders
+    ]
+    return page(
+        request, principal, "don_hang.html", "Đơn hàng", "don-hang", CUSTOM=CUSTOM,
+        rows=[x for x in rows if not x["job"]], review=[x for x in rows if x["job"]],
     )
 
 
-@router.get("/customers", response_class=HTMLResponse)
+@router.get("/customers")
 async def partner_customers(
-    principal: Annotated[PartnerPrincipal, Depends(require_partner)],
-    session: Annotated[AsyncSession, Depends(get_session)],
+    request: Request,
+    principal: Principal,
+    session: Session,
 ) -> HTMLResponse:
     customers = list(
         await session.scalars(
@@ -814,42 +743,32 @@ async def partner_customers(
                     func.count(Order.id),
                     func.sum(Order.total_vnd),
                 )
-                .where(Order.partner_id == principal.partner.id)
+                .where(Order.partner_id == principal.partner.id, Order.status.in_(PAID))
                 .group_by(Order.user_id)
             )
         ).all()
     }
-    rows = (
-        "".join(
-            f"<tr><td><a class='table-action' href='/partner/customers/{user.id}'><strong>"
-            f"{html.escape(' '.join(filter(None, [user.first_name, user.last_name])) or 'Khách Telegram')}</strong></a>"
-            f"<span class='subtle' style='display:block'>@{html.escape(user.telegram_username or 'không_username')}</span></td>"
-            f"<td>{user.telegram_user_id}</td><td>{order_stats.get(user.id, (0, 0))[0]}</td>"
-            f"<td>{money(order_stats.get(user.id, (0, 0))[1])}</td>"
-            f"<td><strong>{money(wallets[user.id].balance_vnd if user.id in wallets else 0)}</strong></td>"
-            f"<td><a class='table-action' href='/partner/customers/{user.id}'>Quản lý</a></td></tr>"
-            for user in customers
-        )
-        or "<tr><td colspan='6' class='empty'>Chưa có khách nào bấm /start trên bot của bạn.</td></tr>"
-    )
-    body = f"""<section class='page-head'><div><h1>Khách hàng</h1>
-      <p>Chỉ hiển thị người đã tương tác với bot của bạn. Số dư được tách riêng theo CTV.</p></div></section>
-      <section class='surface'><div class='table-wrap'><table><thead><tr><th>Khách</th>
-      <th>Telegram User ID</th><th>Đơn</th><th>Giá trị đơn</th><th>Số dư CTV</th><th></th>
-      </tr></thead><tbody>{rows}</tbody></table></div></section>"""
-    return HTMLResponse(
-        render_partner_page("Khách hàng", body, "customers", principal.partner.display_name)
+    return page(
+        request, principal, "khach.html", "Khách hàng", "khach",
+        rows=[
+            {
+                "u": u,
+                "name": " ".join(filter(None, [u.first_name, u.last_name])) or "Khách Telegram",
+                "orders": order_stats.get(u.id, (0, 0))[0],
+                "spent": order_stats.get(u.id, (0, 0))[1],
+                "wallet": wallets[u.id].balance_vnd if u.id in wallets else 0,
+            }
+            for u in customers
+        ],
     )
 
 
-@router.get("/customers/{user_id}", response_class=HTMLResponse)
+@router.get("/customers/{user_id}")
 async def partner_customer_detail(
     user_id: uuid.UUID,
-    principal: Annotated[PartnerPrincipal, Depends(require_partner)],
-    session: Annotated[AsyncSession, Depends(get_session)],
-    saved: bool = False,
-    sent: bool = False,
-    error: str = "",
+    request: Request,
+    principal: Principal,
+    session: Session,
 ) -> HTMLResponse:
     user = await session.get(User, user_id)
     customer_bots = await partner_customer_bots(session, principal.partner.id, user_id)
@@ -885,77 +804,27 @@ async def partner_customer_detail(
             .limit(30)
         )
     )
-    order_rows = (
-        "".join(
-            f"<tr><td><strong>{order.order_code}</strong></td><td>"
-            f"{html.escape(order.items[0].product_name_snapshot if order.items else '—')}</td>"
-            f"<td>{money(order.total_vnd)}</td>"
-            f"<td>{order_badge(order.status, order_status_label(order.status))}</td></tr>"
-            for order in orders
-        )
-        or "<tr><td colspan='4' class='empty'>Khách chưa có đơn tại CTV này.</td></tr>"
-    )
-    ledger_rows = (
-        "".join(
-            f"<tr><td>{entry.created_at.strftime('%d/%m/%Y %H:%M')}</td>"
-            f"<td><strong>{'+' if entry.amount_vnd > 0 else ''}{money(entry.amount_vnd)}</strong></td>"
-            f"<td>{money(entry.balance_after_vnd)}</td><td>{html.escape(entry.reason)}</td></tr>"
-            for entry in entries
-        )
-        or "<tr><td colspan='4' class='empty'>Chưa có biến động số dư.</td></tr>"
-    )
-    bot_options = "".join(
-        f"<option value='{bot.id}'>{html.escape(bot.display_name)}</option>"
-        for bot, _subscriber in customer_bots
-        if bot.is_enabled and bot.approval_status == BotApprovalStatus.APPROVED
-    )
-    display_name = html.escape(
-        " ".join(filter(None, [user.first_name, user.last_name])) or "Khách Telegram"
-    )
-    body = f"""<section class='page-head compact-head'><div>
-      <a class='back-link' href='/partner/customers'>← Khách hàng</a><h1>{display_name}</h1>
-      <p>@{html.escape(user.telegram_username or "không_username")} · ID {user.telegram_user_id}</p></div>
-      <div><span class='subtle'>Số dư tại CTV</span><strong style='display:block;font-size:26px'>
-      {money(wallet.balance_vnd if wallet else 0)}</strong></div></section>
-      {"<div class='notice'>Đã ghi biến động số dư.</div>" if saved else ""}
-      {"<div class='notice'>Đã gửi tin nhắn riêng.</div>" if sent else ""}
-      {f"<div class='notice notice-error'>{html.escape(error)}</div>" if error else ""}
-      <div class='detail-grid'><section class='form-panel'><h2>Cộng hoặc trừ số dư</h2>
-      <p>Dùng cho bảo hành, hoàn tiền nội bộ hoặc điều chỉnh có căn cứ.</p>
-      <form class='form-grid' method='post' action='/partner/customers/{user.id}/wallet'>
-      <div class='field field-full'><label for='partner-wallet-amount'>Số tiền</label>
-      <input id='partner-wallet-amount' type='number' name='amount_vnd' step='1000'
-      min='-100000000' max='100000000' placeholder='100000 hoặc -50000' required></div>
-      <div class='field field-full'><label for='partner-wallet-reason'>Lý do</label>
-      <input id='partner-wallet-reason' name='reason' minlength='3' maxlength='500'
-      placeholder='Bảo hành đơn DH…' required></div>
-      <div class='form-actions'><button class='btn btn-primary' type='submit'>Ghi biến động</button></div>
-      </form></section><section class='form-panel'><h2>Nhắn riêng cho khách</h2>
-      <p>Tin được gửi ngay bằng bot mà khách đã từng sử dụng.</p>
-      <form class='form-grid' method='post' action='/partner/customers/{user.id}/message'>
-      <div class='field field-full'><label for='partner-message-bot'>Bot gửi</label>
-      <select id='partner-message-bot' name='bot_instance_id' required>{bot_options}</select></div>
-      <div class='field field-full'><label for='partner-private-message'>Nội dung</label>
-      <textarea id='partner-private-message' name='message' minlength='2' maxlength='4000'
-      placeholder='Thông tin bảo hành hoặc hỗ trợ riêng…' required></textarea></div>
-      <div class='form-actions'><button class='btn btn-primary' type='submit' {"disabled" if not bot_options else ""}>Gửi tin riêng</button></div>
-      </form></section></div><section class='surface section-gap'><header class='surface-head'>
-      <div><h2>Biến động số dư</h2><p>30 thay đổi gần nhất</p></div></header><div class='table-wrap'><table>
-      <thead><tr><th>Thời gian</th><th>Biến động</th><th>Số dư sau</th><th>Lý do</th></tr></thead>
-      <tbody>{ledger_rows}</tbody></table></div></section><section class='surface section-gap'>
-      <header class='surface-head'><div><h2>Đơn hàng</h2><p>Chỉ đơn thuộc CTV này</p></div></header>
-      <div class='table-wrap'><table><thead><tr><th>Mã đơn</th><th>Sản phẩm</th><th>Giá trị</th>
-      <th>Trạng thái</th></tr></thead><tbody>{order_rows}</tbody></table></div></section>"""
-    return HTMLResponse(
-        render_partner_page("Chi tiết khách", body, "customers", principal.partner.display_name)
+    return page(
+        request, principal, "khach_chi_tiet.html", "Chi tiết khách", "khach",
+        u=user, name=" ".join(filter(None, [user.first_name, user.last_name])) or "Khách Telegram",
+        balance=wallet.balance_vnd if wallet else 0, entries=entries,
+        orders=[
+            {"o": o, "name": o.items[0].product_name_snapshot if o.items else "—",
+             "st": (ORDER_TONE.get(o.status, "idle"), order_status_label(o.status))}
+            for o in orders
+        ],
+        bots=[
+            b for b, _ in customer_bots
+            if b.is_enabled and b.approval_status == BotApprovalStatus.APPROVED
+        ],
     )
 
 
 @router.post("/customers/{user_id}/wallet")
 async def adjust_partner_customer_wallet(
     user_id: uuid.UUID,
-    principal: Annotated[PartnerPrincipal, Depends(require_partner)],
-    session: Annotated[AsyncSession, Depends(get_session)],
+    principal: Checked,
+    session: Session,
     amount_vnd: Annotated[int, Form(ge=-100_000_000, le=100_000_000)],
     reason: Annotated[str, Form(min_length=3, max_length=500)],
 ) -> RedirectResponse:
@@ -972,10 +841,7 @@ async def adjust_partner_customer_wallet(
         )
     except ValueError as exc:
         await session.rollback()
-        return RedirectResponse(
-            f"/partner/customers/{user_id}?error=" + quote(str(exc)),
-            status_code=status.HTTP_303_SEE_OTHER,
-        )
+        return go(f"/partner/customers/{user_id}", loi=str(exc))
     session.add(
         AuditLog(
             actor=principal.account.username,
@@ -991,17 +857,14 @@ async def adjust_partner_customer_wallet(
         )
     )
     await session.commit()
-    return RedirectResponse(
-        f"/partner/customers/{user_id}?saved=1",
-        status_code=status.HTTP_303_SEE_OTHER,
-    )
+    return go(f"/partner/customers/{user_id}", ok=f"Đã ghi, số dư mới {vnd(wallet.balance_vnd)}")
 
 
 @router.post("/customers/{user_id}/message")
 async def message_partner_customer(
     user_id: uuid.UUID,
-    principal: Annotated[PartnerPrincipal, Depends(require_partner)],
-    session: Annotated[AsyncSession, Depends(get_session)],
+    principal: Checked,
+    session: Session,
     bot_instance_id: Annotated[uuid.UUID, Form()],
     message: Annotated[str, Form(min_length=2, max_length=4000)],
 ) -> RedirectResponse:
@@ -1028,10 +891,8 @@ async def message_partner_customer(
             subscriber.telegram_chat_id, html.escape(message.strip())
         )
     except Exception as exc:
-        return RedirectResponse(
-            f"/partner/customers/{user_id}?error="
-            + quote(f"Telegram chưa gửi được tin: {str(exc)[:180]}"),
-            status_code=status.HTTP_303_SEE_OTHER,
+        return go(
+            f"/partner/customers/{user_id}", loi=f"Telegram chưa gửi được tin: {str(exc)[:180]}"
         )
     finally:
         await telegram_bot.session.close()
@@ -1050,10 +911,7 @@ async def message_partner_customer(
         )
     )
     await session.commit()
-    return RedirectResponse(
-        f"/partner/customers/{user_id}?sent=1",
-        status_code=status.HTTP_303_SEE_OTHER,
-    )
+    return go(f"/partner/customers/{user_id}", ok="Đã gửi tin")
 
 
 @router.get("/notifications")
@@ -1063,42 +921,29 @@ async def legacy_partner_notifications(
     return RedirectResponse("/partner/customers", status_code=status.HTTP_303_SEE_OTHER)
 
 
-@router.get("/account", response_class=HTMLResponse)
-async def partner_account(
-    principal: Annotated[PartnerPrincipal, Depends(require_partner)],
-    saved: bool = False,
-    error: bool = False,
-) -> HTMLResponse:
-    body = f"""<section class='page-head'><div><h1>Tài khoản</h1>
-      <p>Đổi mật khẩu đăng nhập CTV. Chủ cửa hàng vẫn có thể tạm dừng tài khoản này.</p></div></section>
-      {"<div class='notice'>Đã đổi mật khẩu.</div>" if saved else ""}
-      {"<div class='notice notice-error'>Mật khẩu hiện tại không đúng.</div>" if error else ""}
-      <section class='form-panel' style='max-width:680px'><h2>Bảo mật đăng nhập</h2>
-      <form class='form-grid' method='post' action='/partner/account/password'>
-      <div class='field field-full'><label>Tài khoản</label>
-      <input value='{html.escape(principal.account.username)}' disabled></div>
-      <div class='field field-full'><label for='current-password'>Mật khẩu hiện tại</label>
-      <input id='current-password' type='password' name='current_password' autocomplete='current-password' required></div>
-      <div class='field field-full'><label for='new-password'>Mật khẩu mới</label>
-      <input id='new-password' type='password' name='new_password' minlength='10' maxlength='128' autocomplete='new-password' required></div>
-      <div class='form-actions'><button class='btn btn-primary' type='submit'>Đổi mật khẩu</button></div>
-      </form></section>"""
-    return HTMLResponse(
-        render_partner_page("Tài khoản", body, "account", principal.partner.display_name)
-    )
+@router.post("/dang-xuat")
+async def partner_logout(_: Checked):
+    response = go(LOGIN)
+    response.delete_cookie("admin_session")
+    return response
+
+
+@router.get("/account")
+async def partner_account(request: Request, principal: Principal):
+    return page(request, principal, "tai_khoan.html", "Tài khoản", "tai-khoan")
 
 
 @router.post("/account/password")
 async def update_partner_password(
-    principal: Annotated[PartnerPrincipal, Depends(require_partner)],
-    session: Annotated[AsyncSession, Depends(get_session)],
+    principal: Checked,
+    session: Session,
     current_password: Annotated[str, Form(min_length=1, max_length=128)],
-    new_password: Annotated[str, Form(min_length=10, max_length=128)],
+    new_password: Annotated[str, Form(min_length=8, max_length=128)],
 ) -> RedirectResponse:
     if not await asyncio.to_thread(
         verify_password, current_password, principal.account.password_hash
     ):
-        return RedirectResponse("/partner/account?error=1", status_code=status.HTTP_303_SEE_OTHER)
+        return go("/partner/account", loi="Mật khẩu hiện tại không đúng")
     principal.account.password_hash = await asyncio.to_thread(hash_password, new_password)
     principal.account.must_change_password = False
     session.add(
@@ -1110,4 +955,4 @@ async def update_partner_password(
         )
     )
     await session.commit()
-    return RedirectResponse("/partner/account?saved=1", status_code=status.HTTP_303_SEE_OTHER)
+    return go("/partner/account", ok="Đã đổi mật khẩu")

@@ -1,4 +1,4 @@
-"""Bot của tôi: danh sách bot, Trang chủ chung cho mọi bot, ngôn ngữ từng bot (bước 2 mục 4)."""
+"""Bot của tôi: danh sách bot, Trang chủ chung, và tùy chỉnh từng bot (mô tả, trang chủ, sản phẩm)."""
 
 import html
 import json
@@ -21,8 +21,10 @@ from app.core.security import decrypt_secret, encrypt_secret
 from app.db.session import get_session
 from app.models.audit import AuditLog
 from app.models.bot_config import BotConfiguration
+from app.models.catalog import Category, Product, ProductStatus
 from app.models.organization import (
     BotApprovalStatus,
+    BotHiddenProduct,
     BotInstance,
     BotPaymentAccount,
     NotificationCampaign,
@@ -35,8 +37,10 @@ from app.services.bot_home import (
     COLOR_KEYS,
     COLORS,
     home_for_bot,
+    save_bot_home,
     save_shared_home,
     shared_home,
+    use_shared_home,
     welcome_text,
 )
 from app.services.catalog import list_category_states, list_start_product_states
@@ -71,6 +75,13 @@ BUTTON_INFO = {  # tên, việc khi bấm
     "api": ("🔑 API", "Khách bấm thấy: liên hệ hỗ trợ để mở API"),
     "language": ("🌐 Ngôn ngữ", "Chỉ hiện ở bot Khách tự chọn"),
 }
+HOME_EDITOR = {  # biến _trang_chu.html cần, giống nhau ở trang chung và trang riêng
+    "COLORS": COLORS,
+    "COLOR_NAMES": COLOR_NAMES,
+    "COLOR_ROWS": [(key, *COLOR_ROWS[key]) for key in COLOR_KEYS],
+    "PART_NAMES": PART_NAMES,
+    "BUTTON_INFO": BUTTON_INFO,
+}
 _PREMIUM = re.compile(r'<tg-emoji emoji-id="(\d{1,32})">(.*?)</tg-emoji>', re.S)
 _BOLD = re.compile(r"<(/?)b>")
 
@@ -92,12 +103,12 @@ def preview_html(text: str) -> Markup:
     return Markup("".join(out).replace("\n", "<br>"))
 
 
-async def home_preview(session: AsyncSession, home: dict, language: str, shop_name: str, fixed):
+async def home_preview(session: AsyncSession, home: dict, language: str, shop_name: str, fixed, bot_id=None):
     """Tin + nút y như bot gửi (cùng hàm với bot), dùng danh mục/sản phẩm thật của shop."""
-    products = await list_start_product_states(session, None)
+    products = await list_start_product_states(session, None, bot_id)
     categories = [
         item
-        for item in await list_category_states(session, None)
+        for item in await list_category_states(session, None, bot_id)
         if item.category.slug != "tai-khoan"
     ]
     token = bot_language.set(fixed)  # bot đặt sẵn ngôn ngữ thì không có nút Ngôn ngữ
@@ -124,6 +135,25 @@ async def _bots(session: AsyncSession) -> list[BotInstance]:
             .order_by(BotInstance.is_default.desc(), BotInstance.display_name)
         )
     )
+
+
+def _listed():
+    """Sản phẩm của shop hiện trong trang chọn (kể cả tạm ẩn, bản nháp; không kể đã xoá)."""
+    return Product.partner_id.is_(None), Product.status != ProductStatus.ARCHIVED
+
+
+async def product_count(session: AsyncSession) -> int:
+    return int(await session.scalar(select(func.count(Product.id)).where(*_listed())) or 0)
+
+
+async def hidden_counts(session: AsyncSession) -> dict[uuid.UUID, int]:
+    rows = await session.execute(
+        select(BotHiddenProduct.bot_instance_id, func.count())
+        .join(Product, Product.id == BotHiddenProduct.product_id)
+        .where(*_listed())
+        .group_by(BotHiddenProduct.bot_instance_id)
+    )
+    return {bot_id: count for bot_id, count in rows}
 
 
 async def _accounts(session: AsyncSession) -> dict[uuid.UUID, list[str]]:
@@ -165,29 +195,33 @@ async def bots_page(request: Request, identity: Owner, session: Session, xem: st
         ),
         LANGUAGES=LANGUAGES,
         LANGUAGE_TAGS=LANGUAGE_TAGS,
-        COLORS=COLORS,
-        COLOR_NAMES=COLOR_NAMES,
-        COLOR_ROWS=[(key, *COLOR_ROWS[key]) for key in COLOR_KEYS],
-        PART_NAMES=PART_NAMES,
-        BUTTON_INFO=BUTTON_INFO,
+        n_products=await product_count(session),
+        hidden_count=await hidden_counts(session),
+        own_home=[bot.display_name for bot in bots if bot.home_config],
+        **HOME_EDITOR,
         en_missing=not home["welcome_en"].strip(),
     )
+
+
+def _home_data(cfg: str) -> dict:
+    try:
+        data = json.loads(cfg)
+    except json.JSONDecodeError as exc:
+        raise ValueError("Dữ liệu trang chủ hỏng, hãy tải lại trang") from exc
+    if not isinstance(data, dict):
+        raise ValueError("Dữ liệu trang chủ không đầy đủ, hãy tải lại trang")
+    return data
 
 
 @router.post("/bot/trang-chu")
 async def save_home(identity: Checked, session: Session, cfg: Annotated[str, Form()] = ""):
     store = await get_or_create_default_store(session)
     try:
-        data = json.loads(cfg)
-        if not isinstance(data, dict):
-            raise ValueError("Dữ liệu trang chủ không đầy đủ, hãy tải lại trang")
-        await save_shared_home(session, store.id, data)
-    except json.JSONDecodeError:
-        return go(f"{P}/bot?loi=" + quote("Dữ liệu trang chủ hỏng, hãy tải lại trang"))
+        await save_shared_home(session, store.id, _home_data(cfg))
     except ValueError as exc:
         return go(f"{P}/bot?loi=" + quote(str(exc)) + "#trang-chu-bot")
     await session.commit()
-    return go(f"{P}/bot?ok=" + quote("Đã lưu Trang chủ chung cho mọi bot") + "#trang-chu-bot")
+    return go(f"{P}/bot?ok=" + quote("Đã lưu Trang chủ chung") + "#trang-chu-bot")
 
 
 @router.get("/bot/them")
@@ -310,8 +344,10 @@ async def bot_page(
             ).all()
         ],
         preview=await home_preview(
-            session, await home_for_bot(session, bot), view, bot.display_name, fixed
+            session, await home_for_bot(session, bot), view, bot.display_name, fixed, bot.id
         ),
+        n_products=await product_count(session),
+        n_hidden=(await hidden_counts(session)).get(bot.id, 0),
         LANGUAGES=LANGUAGES,
         config=await session.scalar(
             select(BotConfiguration).where(BotConfiguration.bot_instance_id == bot.id)
@@ -367,6 +403,121 @@ async def save_bot(
     elif changed and token:
         note = await _sync_commands(decrypt_secret(token), language)
     return go(back + "?ok=" + quote(f"Đã lưu {bot.display_name}: {LANGUAGES[language]}{note}"))
+
+
+@router.get("/bot/{bot_id}/trang-chu")
+async def bot_home_page(
+    request: Request, bot_id: uuid.UUID, identity: Owner, session: Session, xem: str = ""
+):
+    bot = await _own_bot(session, bot_id)
+    fixed = bot.language if bot.language in ("vi", "en") else None
+    view = xem if xem in ("vi", "en") else (fixed or "vi")
+    home = await home_for_bot(session, bot)
+    return await render(
+        request,
+        session,
+        identity,
+        "bot_trang_chu.html",
+        title=f"Trang chủ · {bot.display_name}",
+        section="cai-dat",
+        bot=bot,
+        home=home,
+        view=view,
+        preview=await home_preview(session, home, view, bot.display_name, fixed, bot.id),
+        en_missing=not home["welcome_en"].strip(),
+        **HOME_EDITOR,
+    )
+
+
+@router.post("/bot/{bot_id}/trang-chu")
+async def save_own_home(
+    bot_id: uuid.UUID, identity: Checked, session: Session, cfg: Annotated[str, Form()] = ""
+):
+    bot = await _own_bot(session, bot_id)
+    back = f"{P}/bot/{bot.id}/trang-chu"
+    try:
+        await save_bot_home(session, bot, _home_data(cfg))
+    except ValueError as exc:
+        return go(f"{back}?loi=" + quote(str(exc)))
+    session.add(_audit(identity.username, "BOT_HOME_UPDATED", bot, own=True))
+    await session.commit()
+    return go(f"{back}?ok=" + quote(f"Đã lưu trang chủ riêng của {bot.display_name}"))
+
+
+@router.post("/bot/{bot_id}/trang-chu/dung-chung")
+async def drop_own_home(bot_id: uuid.UUID, identity: Checked, session: Session):
+    bot = await _own_bot(session, bot_id)
+    await use_shared_home(session, bot)
+    session.add(_audit(identity.username, "BOT_HOME_UPDATED", bot, own=False))
+    await session.commit()
+    return go(f"{P}/bot/{bot.id}?ok=" + quote(f"{bot.display_name} dùng lại Trang chủ chung") + "#tc-xem")
+
+
+@router.get("/bot/{bot_id}/san-pham")
+async def bot_products_page(
+    request: Request, bot_id: uuid.UUID, identity: Owner, session: Session
+):
+    bot = await _own_bot(session, bot_id)
+    rows = (
+        await session.execute(
+            select(Product, Category)
+            .join(Category, Category.id == Product.category_id)
+            .where(*_listed())
+            .order_by(
+                Category.sort_order, Category.name, Category.id,
+                Product.sort_order, Product.name, Product.id,
+            )
+        )
+    ).all()
+    sections: list[dict] = []
+    for product, category in rows:
+        if not sections or sections[-1]["c"].id != category.id:
+            sections.append({"c": category, "products": []})
+        sections[-1]["products"].append(product)
+    hidden = set(
+        await session.scalars(
+            select(BotHiddenProduct.product_id).where(BotHiddenProduct.bot_instance_id == bot.id)
+        )
+    )
+    return await render(
+        request,
+        session,
+        identity,
+        "bot_san_pham.html",
+        title=f"Sản phẩm · {bot.display_name}",
+        section="cai-dat",
+        bot=bot,
+        sections=sections,
+        hidden=hidden,
+        n_total=len(rows),
+        n_shown=sum(product.id not in hidden for product, _ in rows),
+    )
+
+
+@router.post("/bot/{bot_id}/san-pham")
+async def save_bot_products(
+    bot_id: uuid.UUID,
+    identity: Checked,
+    session: Session,
+    co: Annotated[list[uuid.UUID] | None, Form()] = None,  # mọi sản phẩm có trên trang lúc mở
+    hien: Annotated[list[uuid.UUID] | None, Form()] = None,  # sản phẩm được chọn hiện
+):
+    """Chỉ đổi sản phẩm có trên trang: hàng vừa thêm ở nơi khác vẫn hiện như mặc định."""
+    bot = await _own_bot(session, bot_id)
+    listed = set(
+        await session.scalars(select(Product.id).where(*_listed(), Product.id.in_(co or [])))
+    )
+    hide = listed - set(hien or [])
+    await session.execute(
+        delete(BotHiddenProduct).where(
+            BotHiddenProduct.bot_instance_id == bot.id, BotHiddenProduct.product_id.in_(listed)
+        )
+    )
+    session.add_all(BotHiddenProduct(bot_instance_id=bot.id, product_id=x) for x in hide)
+    session.add(_audit(identity.username, "BOT_PRODUCTS_UPDATED", bot, hidden=len(hide)))
+    await session.commit()
+    note = f"hiện {len(listed) - len(hide)}/{len(listed)} sản phẩm" if hide else "hiện tất cả sản phẩm"
+    return go(f"{P}/bot/{bot.id}/san-pham?ok=" + quote(f"Đã lưu: {bot.display_name} {note}"))
 
 
 async def _sync_commands(token: str, language: str) -> str:
@@ -528,6 +679,7 @@ async def delete_bot(bot_id: uuid.UUID, identity: Checked, session: Session):
     # bot_configurations là RESTRICT nên xoá trước; khách đã /start, tài khoản nhận tiền, quyền
     # nhân viên tự xoá theo (CASCADE), thông báo nội bộ giữ lại với bot rỗng (SET NULL).
     await session.execute(delete(BotConfiguration).where(BotConfiguration.bot_instance_id == bot.id))
+    await session.execute(delete(BotHiddenProduct).where(BotHiddenProduct.bot_instance_id == bot.id))
     await session.delete(bot)
     await session.commit()
     return go(f"{P}/bot?ok=" + quote(f"Đã xoá {name}"))

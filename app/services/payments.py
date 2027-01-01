@@ -6,10 +6,11 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
-from sqlalchemy import select, update
+from sqlalchemy import func, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.bot.i18n import t, user_language
 from app.core.security import encrypt_secret
 from app.models.catalog import InventoryItem, InventoryStatus, Product
 from app.models.order import Order, OrderStatus
@@ -29,7 +30,13 @@ from app.models.payment import (
     Wallet,
     WalletLedger,
 )
-from app.services.admin_notifications import add_admin_notification, notify_order_paid
+from app.models.user import User
+from app.services.admin_notifications import (
+    add_admin_notification,
+    notify_order_paid,
+    notify_topup,
+    notify_unsettled_payment,
+)
 from app.services.supplier_funds import ensure_supplier_funds
 
 PAYMENT_WINDOW_MINUTES = 10
@@ -174,8 +181,33 @@ async def create_topup_attempt(
 def _payment_code_from_description(
     description: str, attempts: list[PaymentAttempt]
 ) -> PaymentAttempt | None:
-    normalized = re.sub(r"\s+", " ", description.upper())
-    return next((item for item in attempts if item.payment_code.upper() in normalized), None)
+    text = description.upper()
+    normalized = re.sub(r"\s+", " ", text)
+    exact = next((item for item in attempts if item.payment_code.upper() in normalized), None)
+    if exact is not None:
+        return exact
+    # Có ngân hàng chèn khoảng trắng, xuống dòng hay dấu vào giữa mã: bỏ hết rồi so lại đủ cả mã.
+    # Dính mã của nhiều lượt thì không đoán, để giao dịch chưa khớp cho người xem.
+    compact = re.sub(r"[\W_]+", "", text)
+    found = [item for item in attempts if item.payment_code.upper() in compact]
+    return found[0] if len(found) == 1 else None
+
+
+async def _closed_attempt(
+    session: AsyncSession, description: str, payment_account_id: uuid.UUID | None
+) -> PaymentAttempt | None:
+    """Lượt thanh toán không còn nhận tiền mà khách vẫn chuyển vào đúng mã của nó."""
+    compact = re.sub(r"[\W_]+", "", description.upper())
+    query = (
+        select(PaymentAttempt)
+        .where(literal(compact).contains(func.upper(PaymentAttempt.payment_code)))
+        .options(selectinload(PaymentAttempt.order).selectinload(Order.items))
+    )
+    if payment_account_id is not None:
+        query = query.where(PaymentAttempt.payment_account_id == payment_account_id)
+    found = list(await session.scalars(query.limit(2)))
+    # dính mã của nhiều khách thì không đoán, để giao dịch chưa khớp cho người xem
+    return found[0] if len(found) == 1 else None
 
 
 async def _credit_topup(
@@ -219,6 +251,7 @@ async def _credit_topup(
             payment_attempt_id=attempt.id,
         )
     )
+    await notify_topup(session, attempt, amount_vnd, via=via, balance_vnd=wallet.balance_vnd)
 
 
 async def _credit_out_of_stock(
@@ -271,15 +304,17 @@ async def adjust_wallet(
     idempotency_key: str,
     partner_id=None,
 ) -> Wallet:
+    mine = (
+        Wallet.user_id == user_id,
+        Wallet.partner_id == partner_id if partner_id is not None else Wallet.partner_id.is_(None),
+    )
+    # SQLite không khoá dòng khi đọc: ghi trước để giữ khoá, lượt hoàn tiền cùng lúc không bị đè
+    await session.execute(
+        update(Wallet).where(*mine).values(version=Wallet.version)
+        .execution_options(synchronize_session=False)
+    )
     wallet = await session.scalar(
-        select(Wallet)
-        .where(
-            Wallet.user_id == user_id,
-            Wallet.partner_id == partner_id
-            if partner_id is not None
-            else Wallet.partner_id.is_(None),
-        )
-        .with_for_update()
+        select(Wallet).where(*mine).with_for_update().execution_options(populate_existing=True)
     )
     if wallet is None:
         wallet = Wallet(user_id=user_id, partner_id=partner_id, balance_vnd=0, version=0)
@@ -304,6 +339,40 @@ async def adjust_wallet(
     )
     await session.flush()
     return wallet
+
+
+async def hold_pending_order(session: AsyncSession, order: Order) -> bool:
+    """Giữ khoá ghi và kiểm lại đơn còn chờ thanh toán: SQLite không khoá dòng khi đọc, khách có thể
+    đã huỷ hoặc trả bằng cách khác trong lúc bot hỏi số dư nguồn."""
+    held = await session.scalar(
+        update(Order)
+        .where(
+            Order.id == order.id,
+            Order.status == OrderStatus.PENDING_PAYMENT,
+            or_(Order.expires_at.is_(None), Order.expires_at > utc_now()),
+        )
+        .values(status=OrderStatus.PENDING_PAYMENT)
+        .returning(Order.id)
+        .execution_options(synchronize_session=False)
+    )
+    return held is not None
+
+
+async def price_change_notice(session: AsyncSession, order: Order) -> str | None:
+    """Đơn chưa trả tiền mà nguồn lúc đặt không còn bán, chỉ còn nguồn đắt hơn: câu báo giá mới cho
+    khách. None = vẫn trả theo giá đã đặt được."""
+    from app.services.supplier_orders import new_price, price_withdrawn
+
+    if not order.items:
+        return None
+    price = await new_price(session, order.items[0])
+    if price is None and not await price_withdrawn(session, order.items[0]):
+        return None
+    user = await session.get(User, order.user_id)
+    language = user_language(user.language_code if user else None)
+    if price is None or price <= order.items[0].unit_price_vnd:  # nguồn đang dùng chỉ thiếu số lượng
+        return t(language, "quantity_changed")
+    return t(language, "price_changed").format(price=f"{price:,}đ".replace(",", "."))
 
 
 async def pay_order_with_wallet(
@@ -342,6 +411,10 @@ async def pay_order_with_wallet(
     product = await session.get(Product, order.items[0].product_id)
     if product is not None:  # source wallet known to be short: stop before the wallet is charged
         await ensure_supplier_funds(session, product, order.items[0].quantity)
+        if (notice := await price_change_notice(session, order)) is not None:
+            raise WalletPurchaseError(notice)
+    if not await hold_pending_order(session, order):
+        raise WalletPurchaseError("Đơn hàng này không còn chờ thanh toán")
 
     wallet = await session.scalar(
         select(Wallet).where(
@@ -600,6 +673,16 @@ async def process_provider_transaction(
             await settle_paid_attempt(
                 session, attempt, amount_vnd, ledger_transaction_key, transaction_id, now
             )
+    elif direction == "IN" and (payment_account_id is not None or allow_unscoped_match):
+        # Mã của lượt đã đóng: khách huỷ đơn, đã trả bằng cách khác, hoặc chuyển thêm lần nữa.
+        attempt = await _closed_attempt(session, description, payment_account_id)
+    if direction == "IN" and attempt is not None and match_status != PaymentMatchStatus.MATCHED:
+        if attempt.kind == PaymentKind.WALLET_TOPUP:
+            await notify_topup(
+                session, attempt, amount_vnd, via="Chuyển khoản", balance_vnd=None
+            )
+        else:
+            await notify_unsettled_payment(session, attempt, amount_vnd, transaction_id)
 
     event = PaymentEvent(
         payment_account_id=payment_account_id,

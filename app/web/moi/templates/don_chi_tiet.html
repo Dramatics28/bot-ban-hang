@@ -18,7 +18,7 @@
     {% if pf.hoan %}<dt>Đã hoàn</dt><dd><span class="num">{{ pf.hoan|vnd }}</span></dd>{% endif %}
     {% if not pf.hoan_ca %}<dt>Tiền lãi</dt><dd>{% if pf.lai is none %}<span class="muted">Chưa rõ</span>{% else %}<b class="ord-lai num{{ ' bad' if pf.lai < 0 }}">{{ 'Lỗ ' if pf.lai < 0 }}{{ (pf.lai|abs)|vnd }}</b>{% endif %}</dd>{% endif %}{% endif %}
     <dt>Nguồn hàng</dt><dd>{% if supplier %}Nguồn API · {{ supplier[1] }}{% elif delivery %}Kho hàng · giao tự động{% elif job %}{{ 'Dịch vụ · giao tay' if can_submit or job.status.value in ('SENT', 'REVIEW', 'SUBMITTED', 'SENDING') else 'Dịch vụ' }}{% else %}—{% endif %}</dd>
-    {% if item %}<dt>Bảo hành</dt><dd>{{ (item.warranty_days_snapshot ~ ' ngày') if item.warranty_days_snapshot else 'Không' }}</dd>{% endif %}
+    {% if item %}<dt>Bảo hành</dt><dd>{{ item.warranty_text if item.warranty_span else 'Không' }}</dd>{% endif %}
     {% if order.paid_at %}<dt>Thanh toán lúc</dt><dd>{{ order.paid_at|dt }}</dd>{% endif %}</dl>
   {% endcall %}
 

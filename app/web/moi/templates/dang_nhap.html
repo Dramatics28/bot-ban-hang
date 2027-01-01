@@ -17,6 +17,7 @@
 <div class="k-field"><label for="u">Tên đăng nhập</label><input id="u" name="username" class="k-in" autocomplete="username" required autofocus></div>
 <div class="k-field"><label for="p">Mật khẩu</label><input id="p" name="password" type="password" class="k-in" autocomplete="current-password" required></div>
 <button class="btn primary" type="submit">Đăng nhập</button>
+{% if signup %}<p class="muted" style="text-align:center">Chưa có tài khoản? <a class="lk" href="{{ P }}/dang-ky">Tạo tài khoản CTV</a></p>{% endif %}
 </form><p class="by"><a href="https://t.me/appstoreviet" target="_blank" rel="noopener">By Asv</a></p></div>
 </body>
 </html>

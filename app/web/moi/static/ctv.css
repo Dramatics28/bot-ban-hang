@@ -1,0 +1,39 @@
+/* Trang CTV (/partner): phần kit.css chưa có */
+.ctv-ten{max-width:180px;overflow:hidden;text-overflow:ellipsis}
+.ctv-out{margin-left:auto}
+.ctv-hep{max-width:720px}.ctv-full{width:100%}
+.ctvp .hp-box{max-height:92dvh}
+.ctv-steps{list-style:none;margin:0;padding:0}
+.ctv-steps li{display:flex;align-items:center;gap:14px;padding:14px 20px;border-bottom:1px solid var(--line)}
+.ctv-steps li:last-child{border-bottom:0}
+.ctv-steps li>div{flex:1;min-width:0}.ctv-steps b{display:block}.ctv-steps small{color:var(--muted);font-size:13px}
+.ctv-steps .so{width:32px;height:32px;flex:none;display:grid;place-items:center;border-radius:50%;border:1px solid var(--edge);font-weight:700}
+.ctv-steps .done .so{background:var(--ok-bg);color:var(--ok);border-color:transparent}
+.ctv-so{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px}
+.ctv-so>div{padding:16px 18px;background:var(--surface);border:1px solid var(--edge);border-radius:var(--r-lg)}
+.ctv-so span,.ctv-so small{display:block;font-size:13px;color:var(--muted)}
+.ctv-so b{display:block;font-size:22px;margin:4px 0;overflow-wrap:anywhere}.ctv-so .am,.ctv-lo{color:var(--bad)}
+.ctv-links{display:grid;grid-template-columns:repeat(3,1fr)}
+.ctv-links a{padding:16px;text-align:center;border-right:1px solid var(--line)}.ctv-links a:last-child{border:0}
+.ctv-links b{display:block;font-size:20px}.ctv-links span{font-size:13px;color:var(--muted)}
+.ctv-warn,.ctv-can{border-color:var(--warn)}
+.ctv-don{padding:16px 20px;border-bottom:1px solid var(--line);display:grid;gap:10px}.ctv-don:last-child{border-bottom:0}
+.ctv-don small{display:block;color:var(--muted);font-size:12.5px;margin-top:2px}.ctv-don p{font-size:14px;color:var(--ink-2)}
+.ctv-hang{display:flex;gap:8px}.ctv-hang .k-in{flex:1;min-width:0}
+.ctv-nut{display:flex;flex-wrap:wrap;gap:8px;margin-top:auto}
+.ctv-chua{font-size:14px;color:var(--ink-2)}.ctv-url{overflow-wrap:anywhere}
+.ctv-src{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--line-strong);border-radius:var(--r-sm)}
+.ctv-src small{display:block;color:var(--muted);font-size:12.5px}
+.ctv-ck{display:flex;gap:12px;align-items:flex-start;cursor:pointer;overflow-wrap:anywhere}
+.ctv-ck input{width:20px;height:20px;margin:1px 0 0;flex:none;accent-color:var(--accent)}
+.ctv-thanh{display:none}.ctv-thanh.co{display:flex}
+@media (max-width:860px){
+  .ctv-out{display:none}
+  .ctv-so{grid-template-columns:1fr 1fr}.ctv-so>div{padding:14px}.ctv-so b{font-size:19px}
+  .ctv-steps li{padding:14px 16px;gap:12px}.ctv-don{padding:14px 16px}
+  .ctv-nut>*{flex:1}.ctv-nut .btn{width:100%}
+  .ctvp .btn{min-height:44px}
+  .ctvp :is(input,select,textarea){font-size:16px} /* iPhone không tự phóng to khi bấm vào ô */
+  .ctv-chon .acts{flex-wrap:wrap}.ctv-chon .acts>*{flex:1 1 auto}.ctv-chon .acts form .btn{width:100%}
+}
+@media (max-width:420px){.ctv-hang{flex-direction:column}}

@@ -9,6 +9,8 @@
   ('san-pham', 'Sản phẩm', 'box', P ~ '/san-pham', '', 'mint'),
   ('nguon-api', 'Nguồn API', 'plug', P ~ '/nguon-api', src_badge or '', 'peach'),
 ] %}
+{% set RIENG = ext_nav() %}
+{% for n in RIENG %}{% set _ = MAIN.append((n.key, n.title, n.icon, P ~ n.path, '', n.tone)) %}{% endfor %}
 {% set KHAC = [
   ('khach-hang', 'Khách hàng', 'users', P ~ '/khach-hang'),
   ('api', 'Quản lý API', 'key', P ~ '/api'),
@@ -74,7 +76,7 @@
 </div></header>
 <main class="wrap">{% block bare_b %}<div class="{{ self.pgcls() }}">{{ self.body() }}</div>{% endblock %}{{ by() }}</main>
 {% endif %}
-<nav class="tabbar">{% for key, t, ic, h, n in [('tong-quan', 'Tổng quan', 'home', P, ''), ('don-hang', 'Đơn hàng', 'order', P ~ '/don-hang', ''), ('san-pham', 'Sản phẩm', 'box', P ~ '/san-pham', ''), ('nguon-api', 'Nguồn API', 'plug', P ~ '/nguon-api', src_badge or ''), ('menu', 'Menu', 'menu', P ~ '/menu', '')] %}<a href="{{ h }}"{{ cur(sec == key or (key == 'menu' and (in_khac or sec == 'menu'))) }}>{{ I(ic) }}{{ t }}{% if n %}<span class="dot">{{ n }}</span>{% endif %}</a>{% endfor %}</nav>
+<nav class="tabbar">{% for key, t, ic, h, n in [('tong-quan', 'Tổng quan', 'home', P, ''), ('don-hang', 'Đơn hàng', 'order', P ~ '/don-hang', ''), ('san-pham', 'Sản phẩm', 'box', P ~ '/san-pham', ''), ('nguon-api', 'Nguồn API', 'plug', P ~ '/nguon-api', src_badge or ''), ('menu', 'Menu', 'menu', P ~ '/menu', '')] %}<a href="{{ h }}"{{ cur(sec == key or (key == 'menu' and (in_khac or sec == 'menu' or sec in RIENG|map(attribute='key')|list))) }}>{{ I(ic) }}{{ t }}{% if n %}<span class="dot">{{ n }}</span>{% endif %}</a>{% endfor %}</nav>
 <dialog class="tim" id="tim" aria-label="Tìm nhanh" data-url="{{ P }}/tim" data-base="{{ P }}"><div class="tim-box">
   <div class="tim-bar"><svg class="ico" aria-hidden="true"><use href="#i-search"/></svg>
   <input id="tim-q" type="text" enterkeyhint="search" autocomplete="off" spellcheck="false" placeholder="Mã đơn, khách, sản phẩm…" aria-label="Tìm đơn, khách, sản phẩm" role="combobox" aria-expanded="true" aria-controls="tim-list" aria-autocomplete="list">

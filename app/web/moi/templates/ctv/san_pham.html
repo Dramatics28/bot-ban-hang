@@ -1,0 +1,37 @@
+{% extends "ctv/base.html" %}
+{% block body %}
+<div class="k-head"><div><h1>Sản phẩm</h1><p>{{ rows|length }} sản phẩm, {{ categories|length }} danh mục</p></div>
+<div class="acts"><button class="btn" type="button" data-dlg="dm-moi">Thêm danh mục</button><button class="btn" type="button" data-dlg="{{ 'sp-moi' if categories else 'dm-moi' }}">Tự nhập sản phẩm</button><a class="btn primary" href="/partner/nguon-api">Lấy hàng từ API</a></div></div>
+<section class="k-panel">{% if rows %}<table class="k-tbl few"><thead><tr><th>Sản phẩm</th><th class="r">Giá bán</th><th class="r">Lãi</th><th class="r">Còn</th><th>Trạng thái</th><th class="acts-td r"></th></tr></thead><tbody>
+{% for x in rows %}{% set p = x.p %}{% set lai = p.price_vnd - p.cost_price_vnd %}<tr><td><b>{{ p.icon_emoji or '🛒' }} {{ p.name }}</b><small>{{ p.category.name }}{% if x.sources %} · {{ x.sources|join(', ') }}{% endif %}</small></td>
+<td class="r" data-l="Giá bán"><b class="num">{{ p.price_vnd|vnd }}</b></td>
+<td class="r" data-l="Lãi"><span class="num{{ ' ctv-lo' if lai < 0 }}">{{ lai|vnd }}</span></td>
+<td class="r" data-l="Còn">{% if x.auto %}<span class="num">{{ x.stock }}</span>{% else %}Giao tay{% endif %}</td>
+<td data-l="Trạng thái">{% if not x.active %}{{ pill('idle', 'Tạm ẩn') }}{% elif x.auto and not x.stock %}{{ pill('warn', 'Hết hàng') }}{% else %}{{ pill('ok', 'Đang bán') }}{% endif %}</td>
+<td class="acts-td r"><div class="acts"><a class="btn" href="/partner/products/{{ p.id }}/edit">Sửa</a>{% if x.auto and not x.sources %}<a class="btn" href="/partner/products/{{ p.id }}/inventory">Nhập kho</a>{% endif %}</div></td></tr>{% endfor %}</tbody></table>
+{% else %}<div class="k-empty">{{ I('box') }}<b>Chưa có sản phẩm</b><span>Chọn hàng có sẵn ở Shop chính, đặt tiền lãi là bán được ngay.</span><a class="btn primary" href="/partner/nguon-api">Chọn hàng</a></div>{% endif %}</section>
+{% endblock %}
+{% block dialogs %}
+<dialog class="hp-dlg" id="dm-moi" aria-labelledby="dm-h"><form class="hp-box" method="post" action="/partner/categories">{{ hidden() }}
+  <div class="hp-dhd"><h2 id="dm-h">Thêm danh mục</h2>{{ x_close() }}</div>
+  <div class="hp-db"><div class="k-field"><label for="dm-ten">Tên danh mục</label><input class="k-in" id="dm-ten" name="name" maxlength="255" required autocomplete="off"></div>
+  <div class="k-field"><label for="dm-icon">Biểu tượng <small class="muted">(không bắt buộc)</small></label><input class="k-in" id="dm-icon" name="icon_emoji" maxlength="16" placeholder="Một emoji, ví dụ 🎬" autocomplete="off"></div></div>
+  <div class="hp-ft"><button type="button" class="btn" data-close>Huỷ</button><button type="submit" class="btn primary">Thêm</button></div>
+</form></dialog>
+{% if categories %}<dialog class="hp-dlg" id="sp-moi" aria-labelledby="sp-h"><form class="hp-box" method="post" action="/partner/products">{{ hidden() }}
+  <div class="hp-dhd"><h2 id="sp-h">Tự nhập sản phẩm</h2>{{ x_close() }}</div>
+  <div class="hp-db">
+    <div class="k-field"><label for="sp-dm">Danh mục</label><select id="sp-dm" name="category_id" required>{% for c in categories %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</select></div>
+    <div class="k-field"><label for="sp-ten">Tên sản phẩm</label><input class="k-in" id="sp-ten" name="name" maxlength="255" required autocomplete="off"></div>
+    <div class="k-field"><label for="sp-icon">Biểu tượng <small class="muted">(không bắt buộc)</small></label><input class="k-in" id="sp-icon" name="icon_emoji" maxlength="16" placeholder="Một emoji" autocomplete="off"></div>
+    <div class="k-field"><label for="sp-mt">Mô tả</label><textarea class="k-in" id="sp-mt" name="description" maxlength="5000"></textarea></div>
+    <div class="k-field"><label for="sp-gb">Giá bán (đ)</label><input class="k-in" id="sp-gb" type="number" data-tien name="price_vnd" min="0" max="1000000000" required></div>
+    <div class="k-field"><label for="sp-gn">Giá nhập (đ)</label><input class="k-in" id="sp-gn" type="number" data-tien name="cost_price_vnd" min="0" max="1000000000" required></div>
+    <div class="k-field"><label for="sp-loai">Cách giao</label><select id="sp-loai" name="product_type"><option value="AUTO_STOCK">Bot tự giao từ kho</option><option value="MANUAL_SERVICE">Giao tay</option></select></div>
+    <input type="hidden" name="is_available" value="true">
+    <label class="k-check"><input type="checkbox" name="show_on_shop_home" value="true"><span><b>Hiện ngay ở trang đầu của bot</b></span></label>
+    <label class="k-check"><input type="checkbox" name="show_stock_stats" value="true" checked><span><b>Cho khách thấy số còn và đã bán</b></span></label>
+  </div>
+  <div class="hp-ft"><button type="button" class="btn" data-close>Huỷ</button><button type="submit" class="btn primary">Thêm sản phẩm</button></div>
+</form></dialog>{% endif %}
+{% endblock %}

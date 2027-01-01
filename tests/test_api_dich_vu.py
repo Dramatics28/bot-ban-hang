@@ -47,7 +47,7 @@ async def seed(maker):  # noqa: F811
 
         manual = make("Nâng cấp Gemini", customer_info_prompt="Gửi email tài khoản cần nâng cấp",
                       sort_order=1)
-        rent = make("Thuê ID Apple", ProductType.API_ACCOUNT, sort_order=4, duration_days=30,
+        rent = make("Thuê tài khoản", ProductType.API_ACCOUNT, sort_order=4, duration_days=30,
                     external_account_url_encrypted=encrypt_secret("https://x"))
         bare = make("Thuê chưa cấu hình", ProductType.API_ACCOUNT, sort_order=5)
         s.add_all([manual, rent, bare, Wallet(user_id=user.id, balance_vnd=WALLET)])
@@ -138,13 +138,13 @@ async def test_rental_one_per_order_then_account_and_expiry(maker):  # noqa: F81
         _, job = await job_of(maker, code)
         assert job.status == ServiceWorkStatus.READY  # bot tự lấy tài khoản như mua trên bot
         await set_job(maker, code, status=ServiceWorkStatus.SENT,
-                      result_encrypted=encrypt_secret("ID Apple: a@icloud.com\nMật khẩu: Pw1"))
+                      result_encrypted=encrypt_secret("Tài khoản: a@example.com\nMật khẩu: Pw1"))
         delivered = datetime(2026, 12, 22, 3, 0, tzinfo=UTC)
         async with maker() as s:
             stored = await s.scalar(select(Order).where(Order.order_code == code))
             stored.status, stored.delivered_at = OrderStatus.FULFILLED, delivered
             await s.commit()
         done = (await c.get(f"/api/v1/orders/{code}", headers=h(d["raw"]))).json()["order"]
-        assert done["status"] == "completed" and "a@icloud.com" in done["result"]
+        assert done["status"] == "completed" and "a@example.com" in done["result"]
         assert done["expires_at"] == (delivered + timedelta(days=30)).isoformat()
     assert await balance_of(maker, d["user"]) == WALLET - 50_000

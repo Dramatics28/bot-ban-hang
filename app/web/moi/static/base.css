@@ -39,6 +39,7 @@ h1,h2,h3,p{margin:0}
 .input{display:flex;align-items:center;gap:var(--sp-2);height:var(--control-h);padding:0 var(--sp-3);
   border:1px solid var(--edge);border-radius:var(--r-sm);background:var(--surface);min-width:0}
 .input input{border:0;outline:0;background:transparent;width:100%;min-width:0;font-size:14px}
+.input input[type=search]{-webkit-appearance:none;appearance:none}.input input[type=search]::-webkit-search-decoration,.input input[type=search]::-webkit-search-cancel-button{display:none}
 .input:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
 .input .ico{color:var(--muted)}
 
@@ -56,13 +57,22 @@ h1,h2,h3,p{margin:0}
 .cb-panel[hidden]{display:none}
 .cb-panel input{width:100%;height:36px;border:1px solid var(--edge);border-radius:var(--r-sm);padding:0 10px;font-size:14px;outline:0}
 .cb-panel input:focus{border-color:var(--accent)}
-.cb-list{max-height:300px;overflow-y:auto;margin-top:6px;display:grid;gap:2px}
+.cb-list{max-height:300px;overflow-y:auto;overscroll-behavior:contain;margin-top:6px;display:grid;gap:2px}
 .cb-opt{padding:9px 10px;border-radius:6px;cursor:pointer;font-size:14px}
 .cb-opt.hl{background:var(--accent-soft)} .cb-opt.sel{font-weight:700}
 .cb-native{position:absolute;opacity:0;pointer-events:none;width:1px!important;height:1px!important;min-height:0!important} /* thắng .k-in width:100%: không thì trang tràn ngang trên điện thoại */
 .cb-panel:focus{outline:0} .cb-panel input[hidden]{display:none}
 .cb-grp{padding:10px 10px 4px;font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.02em}
 .cb-empty{padding:14px 10px;color:var(--muted);font-size:13px;text-align:center}
+/* điện thoại: ô sổ xuống mở thành tấm phủ, danh sách cuộn được cả khi bàn phím bật (combobox.js đặt top/height) */
+.cb-x{display:none}
+.cb-dlg{position:fixed;inset:0 0 auto;width:100%;height:100%;max-width:none;max-height:none;margin:0;padding:0;border:0;background:var(--surface);color:var(--ink);overflow:hidden}
+.cb-dlg .cb-panel{position:static;width:100%;height:100%;display:grid;gap:8px;border:0;border-radius:0;box-shadow:none;grid-template:auto minmax(0,1fr)/minmax(0,1fr) auto}
+.cb-dlg .cb-panel input{height:44px}
+.cb-dlg .cb-x{display:block;min-height:44px;padding:0 14px;border:1px solid var(--line-strong);border-radius:var(--r-sm);background:var(--surface-2);font-weight:600;color:var(--ink-2)}
+.cb-dlg .cb-list{grid-column:1/-1;max-height:none;margin:0;align-content:start;grid-auto-rows:max-content}
+.cb-dlg .cb-opt{min-height:44px}
+html:has(.cb-dlg[open]){overflow:hidden}
 
 /* Gập/mở */
 details>summary{list-style:none;cursor:pointer}

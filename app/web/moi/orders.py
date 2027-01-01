@@ -17,6 +17,7 @@ from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app import ext
 from app.core.security import decrypt_secret
 from app.db.session import get_session
 from app.models.audit import AuditLog
@@ -42,7 +43,6 @@ from app.models.warranty import (
 from app.services import supplier_orders
 from app.services.admin_overview import waiting_condition
 from app.services.order_info import customer_info_html
-from app.services.otp_rental import otp_html
 from app.services.revenue_summary import recovered_cost
 from app.services.warranty import original_sold_items
 from app.web import admin as old
@@ -114,7 +114,7 @@ def order_state(order: Order, job=None, delivery=None, source=None) -> tuple[str
 
 
 PROFIT_STATUSES = (OrderStatus.PAID, OrderStatus.FULFILLED)
-# đơn hoàn cả tiền vào ví (hết hàng, không giao được): hiện tiền hoàn, không lãi
+# đơn hoàn cả tiền vào ví (hết hàng, dịch vụ không làm được): hiện tiền hoàn, không lãi
 REFUNDED_STATUSES = (OrderStatus.PAID_OUT_OF_STOCK,)
 
 
@@ -534,7 +534,7 @@ async def order_detail(request: Request, identity: Owner, session: Session, orde
     can_recover = can_manual = False
     if supplier and supplier[0].status == SupplierOrderStatus.REVIEW:
         conn = await session.get(SupplierConnection, supplier[0].supplier_id)
-        can_recover = bool(conn and conn.provider_code in supplier_orders.LOOKUP_PROVIDERS)
+        can_recover = bool(conn and supplier_orders.can_lookup(conn.provider_code))
         can_manual = True
     bot = await session.get(BotInstance, order.bot_instance_id) if order.bot_instance_id else None
     item = order.items[0] if order.items else None
@@ -545,6 +545,8 @@ async def order_detail(request: Request, identity: Owner, session: Session, orde
     if job and job.status == ServiceWorkStatus.SENT and job.result_encrypted:
         try:
             result = decrypt_secret(job.result_encrypted)
+            for service in ext.services():
+                result, _ = service.split_result(result)
         except Exception:
             result = "[Không đọc được kết quả; kiểm tra khoá mã hoá]"
     accounts = (
@@ -612,7 +614,7 @@ async def order_detail(request: Request, identity: Owner, session: Session, orde
         job=job,
         job_label=JOB_LABEL.get(job.status) if job else "",
         can_submit=bool(job and job.status in (ServiceWorkStatus.READY, ServiceWorkStatus.FAILED)),
-        job_extra=otp_html(job) + customer_info_html(job)
+        job_extra=("".join(s.order_html(job) for s in ext.services()) + customer_info_html(job))
         if job
         else "",
         delivery=delivery,
@@ -624,7 +626,7 @@ async def order_detail(request: Request, identity: Owner, session: Session, orde
         can_manual=can_manual,
         state=order_state(order, job, delivery, supplier[0] if supplier else None),
         timeline=timeline,
-        warranty=order.status == OrderStatus.FULFILLED and item and item.warranty_days_snapshot > 0,
+        warranty=order.status == OrderStatus.FULFILLED and item and bool(item.warranty_span),
     )
 
 

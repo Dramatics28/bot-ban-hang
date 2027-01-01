@@ -86,7 +86,6 @@ MESSAGES = {
         "stock_sales_stats": "📊 KHO: ✅{stock} còn │ 🔴{sold} đã bán",
         "manual_order_stats": "📊 ĐƠN: 🔴{sold} đã bán",
         "warranty": "Bảo hành",
-        "days": "ngày",
         "create_order": "🧾 Tạo đơn",
         "no_orders": "Bạn chưa có đơn nào.",
         "recent_orders": "20 đơn gần nhất",
@@ -127,13 +126,33 @@ MESSAGES = {
             "vào số dư của bạn; vui lòng chọn sản phẩm khác hoặc liên hệ hỗ trợ."
         ),
         "supplier_problem": (
-            "⚠️ Bot đang gặp sự cố nên chưa thực hiện được đơn này. Bạn chưa bị trừ tiền. "
-            "Vui lòng nhắn trực tiếp {support} để được hỗ trợ nhé."
+            "⚠️ Đơn này cần shop hỗ trợ trực tiếp. Số dư của bạn vẫn còn nguyên, chưa bị trừ. "
+            "Bạn nhắn {support} để shop giao hàng cho bạn nhé."
+        ),
+        "short_credited": (
+            "✅ Shop đã nhận <b>{amount}</b> cho đơn <b>{order_code}</b> và cộng vào số dư của bạn. "
+            "Bạn nhắn {support} để shop giao hàng cho bạn nhé."
+        ),
+        "short_returned": (
+            "⚠️ Đơn <b>{order_code}</b> cần shop hỗ trợ trực tiếp nên bot đã trả lại đủ "
+            "<b>{amount}</b> vào số dư của bạn. Bạn nhắn {support} để shop giao hàng cho bạn nhé."
         ),
         "supplier_problem_refunded": (
             "⚠️ Đơn <b>{order_code}</b> chưa thực hiện được vì bot đang gặp sự cố. "
             "Đã hoàn <b>{amount}</b> vào số dư bot của bạn. "
             "Vui lòng nhắn trực tiếp {support} để được hỗ trợ nhé."
+        ),
+        "price_changed": (
+            "Giá vừa đổi thành {price} mỗi món. Bạn chưa bị trừ tiền, "
+            "hãy chọn lại sản phẩm nếu muốn mua theo giá mới."
+        ),
+        "quantity_changed": (
+            "Sản phẩm không còn đủ số lượng này. Bạn chưa bị trừ tiền, hãy chọn lại sản phẩm."
+        ),
+        "price_changed_refunded": (
+            "Đơn <b>{order_code}</b>: giá sản phẩm vừa đổi nên bot chưa mua hàng. "
+            "Đã cộng lại <b>{amount}</b> vào số dư bot của bạn. Giá mới là <b>{price}</b> mỗi món, "
+            "gửi /start để đặt lại nếu bạn đồng ý."
         ),
         "support_fallback": "admin cửa hàng",
         "disable_notifications": "Tắt thông báo",
@@ -255,7 +274,6 @@ MESSAGES = {
         "stock_sales_stats": "📊 STOCK: ✅{stock} left │ 🔴{sold} sold",
         "manual_order_stats": "📊 ORDERS: 🔴{sold} sold",
         "warranty": "Warranty",
-        "days": "days",
         "create_order": "🧾 Create order",
         "no_orders": "You have no orders yet.",
         "recent_orders": "20 recent orders",
@@ -298,13 +316,35 @@ MESSAGES = {
             "to your balance; please choose another product or contact support."
         ),
         "supplier_problem": (
-            "⚠️ The bot is having a problem, so this order could not be placed. "
-            "You have not been charged. Please message {support} directly for help."
+            "⚠️ This order needs direct help from the shop. Your balance is untouched, nothing was "
+            "charged. Please message {support} and the shop will deliver it to you."
+        ),
+        "short_credited": (
+            "✅ The shop received <b>{amount}</b> for order <b>{order_code}</b> and added it to your "
+            "balance. Please message {support} and the shop will deliver it to you."
+        ),
+        "short_returned": (
+            "⚠️ Order <b>{order_code}</b> needs direct help from the shop, so the full "
+            "<b>{amount}</b> was returned to your balance. Please message {support} "
+            "and the shop will deliver it to you."
         ),
         "supplier_problem_refunded": (
             "⚠️ Order <b>{order_code}</b> could not be completed because the bot is having a "
             "problem. <b>{amount}</b> was refunded to your bot balance. "
             "Please message {support} directly for help."
+        ),
+        "price_changed": (
+            "The price just changed to {price} each. You have not been charged. "
+            "Choose the product again to buy at the new price."
+        ),
+        "quantity_changed": (
+            "This quantity is no longer available. You have not been charged. "
+            "Please choose the product again."
+        ),
+        "price_changed_refunded": (
+            "Order <b>{order_code}</b>: the price just changed, so nothing was bought. "
+            "<b>{amount}</b> was refunded to your bot balance. The new price is <b>{price}</b> "
+            "each; send /start to order again if you agree."
         ),
         "support_fallback": "the shop admin",
         "disable_notifications": "Turn off notifications",

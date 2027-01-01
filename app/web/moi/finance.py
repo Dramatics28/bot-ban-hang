@@ -22,7 +22,11 @@ MATCH = {
     PaymentMatchStatus.IGNORED: ("idle", "Đã bỏ qua"),
 }
 # như ô "Giao dịch cần đối soát" ở Tổng quan
-NEED = (PaymentMatchStatus.UNMATCHED, PaymentMatchStatus.AMOUNT_MISMATCH)
+NEED = (
+    PaymentMatchStatus.UNMATCHED,
+    PaymentMatchStatus.AMOUNT_MISMATCH,
+    PaymentMatchStatus.EXPIRED,
+)
 LEDGER = {
     "TOPUP": "Nạp tiền",
     "PURCHASE": "Mua hàng",

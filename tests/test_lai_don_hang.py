@@ -75,16 +75,16 @@ async def seed(maker):  # noqa: F811
         s.add(WarrantyRefund(order_id=lo.id, claim_id=uuid.uuid4(), amount_vnd=30_000,
                              bank_details_encrypted=b"x", bank_account_last4="1234",
                              transferred_at=now))
-        hoan1 = order("DH-HOAN1", OrderStatus.FULFILLED, 100_000, 50_000)  # hoàn ví 20k: lãi 30k
+        dich_vu = order("DH-DICHVU", OrderStatus.FULFILLED, 100_000, 50_000)  # hoàn ví 20k: lãi 30k
         thieu = order("DH-THIEU", OrderStatus.FULFILLED, 60_000, 40_000)  # nguồn giao thiếu
-        hoan2 = order("DH-HOAN2", OrderStatus.PAID_OUT_OF_STOCK, 9_500, 0)  # hoàn cả đơn
+        otp = order("DH-OTP", OrderStatus.PAID_OUT_OF_STOCK, 9_500, 0)  # hoàn cả đơn
         doi = order("DH-DOI", OrderStatus.FULFILLED, 100_000, 30_000)  # đổi BH 1 TK giá 30k
         wallet = Wallet(user_id=user.id, balance_vnd=0)
         s.add(wallet)
         await s.flush()
-        for o, amount, key in ((hoan1, 20_000, "partial-refund:"),
+        for o, amount, key in ((dich_vu, 20_000, "dich-vu-partial-refund:"),
                                (thieu, 40_000, "supplier-partial:"),  # đã trừ sẵn total_vnd
-                               (hoan2, 9_500, "refund:")):
+                               (otp, 9_500, "otp-refund:")):
             s.add(WalletLedger(wallet_id=wallet.id, entry_type=LedgerEntryType.REFUND,
                                amount_vnd=amount, balance_after_vnd=amount,
                                idempotency_key=f"{key}{o.id}", order_id=o.id))
@@ -98,7 +98,7 @@ async def seed(maker):  # noqa: F811
         s.add(WarrantyRefund(order_id=doi.id, claim_id=uuid.uuid4(), amount_vnd=10_000,
                              bank_details_encrypted=b"x", bank_account_last4="1234"))  # chờ hoàn
         await s.commit()
-        return {"kho": kho.id, "api": api.id, "doi": doi.id, "hoan2": hoan2.id}
+        return {"kho": kho.id, "api": api.id, "doi": doi.id, "otp": otp.id}
 
 
 async def test_danh_sach_hien_lai(maker):  # noqa: F811
@@ -106,16 +106,16 @@ async def test_danh_sach_hien_lai(maker):  # noqa: F811
     async with client() as c:
         page = (await c.get("/admin-moi/don-hang")).text
     row = {code: page.split(code, 2)[1].split("</tr>", 1)[0] for code in
-           ("DH-KHO", "DH-CHUARO", "DH-API", "DH-LO", "DH-CHO", "DH-HOAN1", "DH-THIEU",
-            "DH-HOAN2", "DH-DOI")}
+           ("DH-KHO", "DH-CHUARO", "DH-API", "DH-LO", "DH-CHO", "DH-DICHVU", "DH-THIEU",
+            "DH-OTP", "DH-DOI")}
     assert "Lãi 80.000đ" in row["DH-KHO"]
     assert "Lãi chưa rõ" in row["DH-CHUARO"] and "90.000đ</small>" not in row["DH-CHUARO"]
     assert "Lãi 25.000đ" in row["DH-API"]
     assert "Lãi 4.000đ" in row["DH-LO"] and "Hoàn 30.000đ" in row["DH-LO"]
     assert "ord-lai" not in row["DH-CHO"]
-    assert "Lãi 30.000đ" in row["DH-HOAN1"] and "Hoàn 20.000đ" in row["DH-HOAN1"]
+    assert "Lãi 30.000đ" in row["DH-DICHVU"] and "Hoàn 20.000đ" in row["DH-DICHVU"]
     assert "Lãi 20.000đ" in row["DH-THIEU"] and "Hoàn 40.000đ" in row["DH-THIEU"]
-    assert "Hoàn 9.500đ" in row["DH-HOAN2"] and "Lãi" not in row["DH-HOAN2"]
+    assert "Hoàn 9.500đ" in row["DH-OTP"] and "Lãi" not in row["DH-OTP"]
     assert "Lãi 40.000đ" in row["DH-DOI"]
     assert "Hoàn" not in row["DH-DOI"]  # phiếu hoàn chưa chuyển khoản: chưa hiện
 
@@ -133,11 +133,11 @@ async def test_chi_tiet_va_csv(maker):  # noqa: F811
     assert ",90000,chưa rõ,,chưa rõ," in lines["DH-CHUARO"]
     assert ",50000,40000,30000,4000," in lines["DH-LO"]
     assert ",100000,,,," in lines["DH-CHO"]
-    assert ",9500,,9500,," in lines["DH-HOAN2"]
+    assert ",9500,,9500,," in lines["DH-OTP"]
     assert ",100000,30000,,40000," in lines["DH-DOI"]
     async with client() as c:
         doi = (await c.get(f"/admin-moi/don-hang/{ids['doi']}")).text
-        hoan2 = (await c.get(f"/admin-moi/don-hang/{ids['hoan2']}")).text
+        otp = (await c.get(f"/admin-moi/don-hang/{ids['otp']}")).text
     assert "Đã hoàn" not in doi
     assert "40.000đ" in doi.split("Tiền lãi")[1][:200]
-    assert "Đã hoàn" in hoan2 and "9.500đ" in hoan2 and "Tiền lãi" not in hoan2
+    assert "Đã hoàn" in otp and "9.500đ" in otp and "Tiền lãi" not in otp

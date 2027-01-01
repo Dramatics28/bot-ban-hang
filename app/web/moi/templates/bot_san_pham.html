@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="k-head"><div><a class="k-back" href="{{ P }}/bot/{{ bot.id }}">{{ I('right', 'ico sm') }}{{ bot.display_name }}</a><h1>Sản phẩm hiện ở bot</h1><p>Bỏ chọn để ẩn khỏi riêng {{ bot.display_name }}. Sản phẩm thêm sau này tự hiện.</p></div></div>
+<form method="post" action="{{ P }}/bot/{{ bot.id }}/san-pham" class="k-form bsp" id="bsp"><input type="hidden" name="csrf" value="{{ csrf }}">
+<div class="k-tool"><label class="input">{{ I('search', 'ico sm') }}<input type="search" id="bsp-q" placeholder="Tìm sản phẩm" aria-label="Tìm sản phẩm" autocomplete="off"></label><button class="btn" type="button" id="bsp-all">Hiện tất cả</button></div>
+<p class="bsp-n" aria-live="polite"><b id="bsp-n">{{ n_shown }}</b> / {{ n_total }} sản phẩm đang chọn</p>
+{% for s in sections %}<section class="k-panel bsp-c"><label class="k-ph bsp-h"><input type="checkbox" data-ca aria-label="Chọn cả danh mục {{ s.c.name }}"><span>{{ webimg(s.c, 'dm', 'xs') }}</span><h2>{{ s.c.name }}</h2>{% if not s.c.is_active %}{{ pill('idle', 'Danh mục đang ẩn') }}{% endif %}<small data-dem></small></label>
+{% for p in s.products %}<label class="bsp-r"><input type="hidden" name="co" value="{{ p.id }}"><input type="checkbox" name="hien" value="{{ p.id }}"{% if p.id not in hidden %} checked{% endif %}>{{ webimg(p, 'sp', 'sm', cat=s.c) }}<span class="bsp-t"><b>{{ p.name }}</b><small>{{ p.price_vnd|vnd }}</small></span>{% if p.status.value != 'ACTIVE' %}{{ pill('idle', 'Tạm ẩn ở mọi bot' if p.status.value == 'HIDDEN' else 'Bản nháp') }}{% endif %}</label>
+{% endfor %}</section>
+{% else %}<div class="k-empty">{{ I('box') }}<b>Chưa có sản phẩm nào</b></div>{% endfor %}
+<div class="k-empty" id="bsp-0" hidden>{{ I('search') }}<b>Không thấy sản phẩm khớp</b></div>
+<div class="k-save"><span>Có <b>thay đổi chưa lưu</b></span><div class="acts"><a class="btn" href="{{ P }}/bot/{{ bot.id }}/san-pham">Huỷ</a><button class="btn primary" type="submit">Lưu</button></div></div>
+</form>
+{% endblock %}
+{% block scripts %}<script>
+(function(){
+var F=document.getElementById('bsp'),q=document.getElementById('bsp-q'),all=document.getElementById('bsp-all');
+var fold=function(t){return t.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[đĐ]/g,'d').toLowerCase()};
+var secs=[].slice.call(F.querySelectorAll('.bsp-c')).map(function(el){return {el:el,ca:el.querySelector('[data-ca]'),dem:el.querySelector('[data-dem]'),name:fold(el.querySelector('h2').textContent),
+  rows:[].slice.call(el.querySelectorAll('.bsp-r')).map(function(r){return {el:r,box:r.querySelector('[name=hien]'),t:fold(r.querySelector('b').textContent)}})}});
+function count(){var n=0,all0=0;secs.forEach(function(s){var on=s.rows.filter(function(r){return r.box.checked}).length;n+=on;all0+=s.rows.length;
+  s.ca.checked=on===s.rows.length;s.ca.indeterminate=on>0&&on<s.rows.length;s.dem.textContent=on+'/'+s.rows.length});
+  document.getElementById('bsp-n').textContent=n;all.disabled=n===all0}
+F.addEventListener('change',function(e){if(e.target.hasAttribute('data-ca')){var s=secs.filter(function(x){return x.ca===e.target})[0];s.rows.forEach(function(r){if(!r.el.hidden)r.box.checked=e.target.checked})}count()});
+all.addEventListener('click',function(){secs.forEach(function(s){s.rows.forEach(function(r){r.box.checked=true})});count();F.dispatchEvent(new Event('change',{bubbles:true}));var sv=F.querySelector('.k-save');if(sv)sv.classList.add('on')});
+q.addEventListener('input',function(){var v=fold(q.value.trim()),any=false;secs.forEach(function(s){var hit=!v||s.name.indexOf(v)>=0,see=false;
+  s.rows.forEach(function(r){r.el.hidden=!(hit||r.t.indexOf(v)>=0);if(!r.el.hidden)see=true});s.el.hidden=!see;if(see)any=true});document.getElementById('bsp-0').hidden=any||!secs.length});
+q.addEventListener('keydown',function(e){if(e.key==='Enter')e.preventDefault()});
+count();
+})()</script>{% endblock %}

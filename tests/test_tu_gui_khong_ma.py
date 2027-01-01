@@ -9,11 +9,23 @@ from sqlalchemy import func, select
 from test_admin_moi import client, csrf_of, maker  # noqa: F401  (fixture maker)
 
 from app.models.audit import AuditLog
-from app.models.catalog import Category, InventoryItem, InventoryStatus, Product, ProductStatus, ProductType
+from app.models.catalog import (
+    Category,
+    InventoryItem,
+    InventoryStatus,
+    Product,
+    ProductStatus,
+    ProductType,
+)
 from app.models.order import Order, OrderItem, OrderStatus
 from app.models.organization import Store
 from app.models.payment import Delivery, DeliveryStatus
-from app.models.supplier import SupplierConnection, SupplierOrder, SupplierOrderStatus, SupplierProduct
+from app.models.supplier import (
+    SupplierConnection,
+    SupplierOrder,
+    SupplierOrderStatus,
+    SupplierProduct,
+)
 from app.models.user import User
 from app.services import supplier_orders
 
@@ -29,7 +41,7 @@ async def seed(maker, status=SupplierOrderStatus.REVIEW):  # noqa: F811
         await s.flush()
         p = Product(category_id=cat.id, product_type=ProductType.AUTO_STOCK, name="Gmail",
                     price_vnd=30_000, status=ProductStatus.ACTIVE, store_id=store.id)
-        conn = SupplierConnection(store_id=store.id, provider_code="CUSTOM", display_name="Nguồn A",
+        conn = SupplierConnection(store_id=store.id, provider_code="NGUON_A", display_name="Nguồn A",
                                   balance_vnd=500_000)
         s.add_all([p, conn])
         await s.flush()

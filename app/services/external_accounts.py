@@ -1,7 +1,5 @@
 """Fetch account data only for paid orders, then hand it to normal delivery."""
 
-import asyncio
-import ipaddress
 import logging
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
@@ -10,6 +8,7 @@ import httpx
 from sqlalchemy import select, update
 from sqlalchemy.orm import selectinload
 
+from app import ext
 from app.core.security import decrypt_secret, encrypt_secret
 from app.db.session import SessionLocal
 from app.models.catalog import Product, ProductType
@@ -17,27 +16,36 @@ from app.models.order import Order, OrderItem, OrderStatus
 from app.models.organization import AdminNotification
 from app.models.payment import ServiceWorkOrder, ServiceWorkStatus
 from app.services.run_window import pause, running
+from app.services.safe_http import SafeTransport, UnsafeAddress, check_url
 
 logger = logging.getLogger(__name__)
 
 
 def validate_account_url(value: str) -> str:
-    """Link API tài khoản: chỉ nhận https tới tên miền công khai, không kèm tài khoản trong link."""
+    """Link API tài khoản: https tới tên miền công khai; phần riêng khai báo nguồn thì chỉ nhận đúng
+    nguồn đó."""
     url = value.strip()
     parsed = urlsplit(url)
-    host = parsed.hostname or ""
+    hosts = ext.account_hosts()
+    if hosts:
+        path = hosts.get(parsed.hostname or "")
+        if (
+            parsed.scheme != "https"
+            or path is None
+            or parsed.port not in (None, 443)
+            or not parsed.path.startswith(path)
+            or not parsed.path[len(path):]
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.fragment
+        ):
+            raise ValueError("Link tài khoản không đúng nguồn đã khai báo")
+        return url
     try:
-        local = not ipaddress.ip_address(host).is_global
-    except ValueError:
-        local = "." not in host or host.endswith((".localhost", ".local", ".internal"))
-    if (
-        parsed.scheme != "https"
-        or local
-        or parsed.port not in (None, 443)
-        or parsed.username is not None
-        or parsed.password is not None
-        or parsed.fragment
-    ):
+        check_url(url.partition("?")[0])
+    except UnsafeAddress:
+        raise ValueError("Link tài khoản phải có dạng https://tên-miền/…") from None
+    if parsed.fragment:
         raise ValueError("Link tài khoản phải có dạng https://tên-miền/…")
     return url
 
@@ -51,7 +59,7 @@ def format_account_response(payload: object) -> str:
     accounts = payload.get("accounts")
     if not isinstance(accounts, list) or not accounts:
         raise ValueError("Nguồn chưa trả tài khoản; cần kiểm tra đơn")
-    labels = (("username", "Tài khoản"), ("password", "Mật khẩu"), ("note", "Lưu ý"))
+    labels = ext.account_labels()
     result = []
     for index, account in enumerate(accounts, 1):
         if not isinstance(account, dict):
@@ -70,7 +78,11 @@ def format_account_response(payload: object) -> str:
 async def fetch_account_result(url: str) -> str:
     validate_account_url(url)
     try:
-        async with httpx.AsyncClient(timeout=12, follow_redirects=False) as client:
+        # link tự nhập: kiểm IP thật của tên miền trước khi gọi; nguồn khai báo sẵn thì gọi thẳng
+        transport = None if ext.account_hosts() else SafeTransport()
+        async with httpx.AsyncClient(
+            timeout=12, follow_redirects=False, transport=transport
+        ) as client:
             response = await client.get(url, headers={"Accept": "application/json"})
         if response.status_code != 200:
             raise ValueError(f"Nguồn trả HTTP {response.status_code}")

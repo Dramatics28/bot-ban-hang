@@ -12,6 +12,7 @@ from fastapi import Depends, Form, HTTPException, Request
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import ext
 from app.db.session import get_session
 from app.models.catalog import Category, Product, ProductStatus, ProductType
 from app.models.supplier import PriceMatchMark, SupplierConnection, SupplierProduct
@@ -45,10 +46,12 @@ async def sources(session: AsyncSession) -> list[SupplierConnection]:
         c
         for c in await session.scalars(
             select(SupplierConnection)
-            .where(SupplierConnection.store_id == store.id)
+            .where(
+                SupplierConnection.store_id == store.id, SupplierConnection.partner_id.is_(None)
+            )
             .order_by(SupplierConnection.created_at)
         )
-        if c.provider_code in SLUG and c.provider_code != "KIEU_OTP"  # chỉ cho thuê số
+        if c.provider_code in SLUG and ext.kind(c.provider_code).linkable
     ]
 
 
@@ -58,15 +61,24 @@ def catalog(conn: SupplierConnection) -> list[dict]:
 
 async def build(session: AsyncSession) -> tuple[list[dict], list[SupplierConnection]]:
     conns = await sources(session)
-    all_conns = {c.id: c for c in await session.scalars(select(SupplierConnection))}
+    all_conns = {c.id: c for c in await session.scalars(
+        select(SupplierConnection).where(SupplierConnection.partner_id.is_(None))
+    )}
     items = {c.id: catalog(c) for c in conns}
     index = {(c.id, str(r.get("id"))): r for c in conns for r in items[c.id]}
     all_maps = list(
         await session.scalars(
-            select(SupplierProduct).where(SupplierProduct.product_id.is_not(None))
+            select(SupplierProduct).where(
+                SupplierProduct.product_id.is_not(None),
+                SupplierProduct.supplier_id.in_(list(all_conns)),
+            )
         )
     )
-    mappings = lead_by_product(all_maps, all_conns)  # nguồn đang đứng đầu của từng sản phẩm
+    mappings = lead_by_product(
+        all_maps, all_conns, set(
+            await session.scalars(select(Product.id).where(Product.manual_source_order.is_(True)))
+        )
+    )  # nguồn đang đứng đầu của từng sản phẩm
     linked_at = {(m.product_id, m.supplier_id): m for m in all_maps}
     ok, no = {}, set()
     for mark in await session.scalars(select(PriceMatchMark)):

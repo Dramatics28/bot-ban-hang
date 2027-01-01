@@ -4,7 +4,9 @@ import logging
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 
+from app import ext
 from app.bot.handlers import router
+from app.bot.partner_link import router as partner_link_router
 from app.bot.rate_limit import TelegramRateLimitMiddleware
 from app.db.session import SessionLocal
 from app.models.organization import BotInstance
@@ -21,6 +23,7 @@ from app.services.warranty import run_warranty_worker
 
 async def main() -> None:
     logging.basicConfig(level=logging.INFO)
+    ext.kinds()  # phần riêng thiếu hoặc lỗi thì dừng ngay, chưa nhận đơn nào
     bot_token = ""
     configuration = None
     while not bot_token:
@@ -58,6 +61,7 @@ async def main() -> None:
     rate_limiter = TelegramRateLimitMiddleware()
     dispatcher.message.outer_middleware(rate_limiter)
     dispatcher.callback_query.outer_middleware(rate_limiter)
+    dispatcher.include_router(partner_link_router)  # trước router chính: nhận /start lk_…
     dispatcher.include_router(router)
     expiry_task = asyncio.create_task(run_expiry_worker(bot))
     delivery_task = asyncio.create_task(run_delivery_worker(bot))

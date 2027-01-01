@@ -24,6 +24,7 @@ from aiogram.types import (
 from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 
+from app import ext
 from app.bot.i18n import (
     bot_language,
     can_choose_language,
@@ -49,7 +50,7 @@ from app.bot.keyboards import (
 from app.core.security import decrypt_secret
 from app.db.session import SessionLocal
 from app.models.catalog import Category, InventoryItem, Product
-from app.models.order import Order, OrderStatus
+from app.models.order import Order, OrderItem, OrderStatus
 from app.models.organization import (
     BotApprovalStatus,
     BotInstance,
@@ -83,6 +84,7 @@ from app.services.bot_config import get_bot_configuration
 from app.services.bot_home import home_for_bot, welcome_text
 from app.services.catalog import (
     get_active_product,
+    is_hidden_on_bot,
     get_sold_count,
     list_category_states,
     list_products,
@@ -115,15 +117,22 @@ from app.services.payments import (
     WalletPurchaseError,
     create_topup_attempt,
     get_payment_configuration,
+    hold_pending_order,
     parse_topup_amount,
     pay_order_with_wallet,
+    price_change_notice,
 )
 from app.services.premium_emoji import could_be_emoji_refusal
+from app.services.supplier_orders import save_price
 from app.services.supplier_funds import (
+    alert_order_waiting,
+    buyer_lines,
+    ensure_supplier_funds,
     Shortage,
     SupplierFundsError,
-    alert_supplier_short,
     problem_text,
+    report_shortage,
+    support_markup,
 )
 from app.services.telegram_sender import send_for_bot_user
 from app.services.tenancy import get_default_context
@@ -143,6 +152,7 @@ from app.services.usdt_pay import (
 from app.services.users import upsert_bot_subscriber, upsert_telegram_user
 from app.services.vietqr import payment_qr_url
 from app.services.warranty import original_sold_items
+from app.services.warranty_time import warranty_label
 
 router = Router()
 
@@ -193,6 +203,7 @@ def premium_emoji_fallback(handler):
 class PurchaseForm(StatesGroup):
     quantity = State()
     payment = State()
+    service_input = State()  # dịch vụ hỏi khách trước khi trả tiền (app/ext.py)
 
 
 # One-tap quantities on the quantity prompt (only those within the current limit are shown);
@@ -232,10 +243,10 @@ async def _home_content(session, telegram_bot_id: int, language: str):
     bot_instance = await _find_bot_instance(session, telegram_bot_id)
     configuration = await get_bot_configuration(session, bot_instance.id)
     home = await home_for_bot(session, bot_instance)
-    products = await list_start_product_states(session, bot_instance.partner_id)
+    products = await list_start_product_states(session, bot_instance.partner_id, bot_instance.id)
     categories = [
         item
-        for item in await list_category_states(session, bot_instance.partner_id)
+        for item in await list_category_states(session, bot_instance.partner_id, bot_instance.id)
         if item.category.slug != "tai-khoan"
     ]
     welcome = welcome_text(
@@ -249,7 +260,7 @@ async def _home_content(session, telegram_bot_id: int, language: str):
 
 async def _product_content(session, telegram_bot_id: int, product_id: uuid.UUID, language: str):
     bot_instance = await _find_bot_instance(session, telegram_bot_id)
-    product = await get_active_product(session, product_id, bot_instance.partner_id)
+    product = await get_active_product(session, product_id, bot_instance.partner_id, bot_instance.id)
     if product is None:
         return None
     state = await product_shop_state(session, product)
@@ -282,8 +293,8 @@ async def _product_content(session, telegram_bot_id: int, product_id: uuid.UUID,
         f"{duration_line}"
         f"{stock_line}"
         f"{'🟢' if state.available else '🔴'} <b>{availability}</b>\n"
-        f"🛡 {t(language, 'warranty')}: {product.warranty_days} "
-        f"{t(language, 'days')}</blockquote>\n\n"
+        f"🛡 {t(language, 'warranty')}: "
+        f"{warranty_label(product.warranty_days, product.warranty_hours, 'en' if en else 'vi')}</blockquote>\n\n"
         f"📝 <b>{'Product info' if en else 'Thông tin sản phẩm'}</b>\n"
         f"{premium_html(local(product, 'description', language) or t(language, 'updating'))}\n\n"
         + (
@@ -881,7 +892,7 @@ async def show_products(callback: CallbackQuery) -> None:
         language = await _callback_language(session, callback)
         bot_instance = await _find_bot_instance(session, callback.bot.id)
         partner_id = bot_instance.partner_id
-        products = await list_products(session, category_id, partner_id)
+        products = await list_products(session, category_id, partner_id, bot_instance.id)
         product_states = sold_out_last(
             [await product_shop_state(session, product) for product in products]
         )
@@ -991,6 +1002,41 @@ async def product_paused(callback: CallbackQuery) -> None:
     await callback.answer(t(language, "paused"), show_alert=True)
 
 
+def _replied_bot_text(message: Message) -> str:
+    replied = message.reply_to_message
+    if replied is None or replied.from_user is None or replied.from_user.id != message.bot.id:
+        return ""
+    return replied.text or replied.caption or ""
+
+
+async def _is_admin_delivery_reply(message: Message) -> bool:
+    replied_text = _replied_bot_text(message)
+    if not replied_text or message.from_user is None:
+        return False
+    async with SessionLocal() as session:
+        bot_instance = await _find_bot_instance(session, message.bot.id)
+        return await is_admin_delivery_reply(
+            session, bot_instance.id, message.from_user.id, replied_text
+        )
+
+
+# Registered after the commands but before every FSM step: an admin who left a purchase or top-up
+# half done must still deliver the order they reply to, not be asked for a quantity.
+# Anyone else (or a reply to another message) falls through untouched.
+@router.message(F.reply_to_message, F.text, _is_admin_delivery_reply)
+async def admin_reply_delivery(message: Message) -> None:
+    async with SessionLocal() as session:
+        bot_instance = await _find_bot_instance(session, message.bot.id)
+        answer = await deliver_from_admin_reply(
+            session,
+            bot_instance_id=bot_instance.id,
+            admin_telegram_id=message.from_user.id,
+            replied_text=_replied_bot_text(message),
+            result=message.text,
+        )
+    await message.answer(answer)
+
+
 @router.callback_query(F.data.startswith("buy:"))
 async def buy(callback: CallbackQuery, state: FSMContext) -> None:
     if callback.from_user is None:
@@ -998,7 +1044,7 @@ async def buy(callback: CallbackQuery, state: FSMContext) -> None:
     product_id = uuid.UUID(callback.data.split(":", 1)[1])
     async with SessionLocal() as session:
         bot = await _find_bot_instance(session, callback.bot.id)
-        product = await get_active_product(session, product_id, bot.partner_id)
+        product = await get_active_product(session, product_id, bot.partner_id, bot.id)
         if product is None:
             await callback.answer("Sản phẩm không còn bán", show_alert=True)
             return
@@ -1009,12 +1055,20 @@ async def buy(callback: CallbackQuery, state: FSMContext) -> None:
                 show_alert=True,
             )
             return
-        # stock None: giao tay chưa nối nguồn (không giới hạn)
+        found = await ext.service_for(session, product.id)
+        if found is not None and found[0].asks_first:
+            service, mapping, connection = found
+            await state.set_state(PurchaseForm.service_input)
+            await state.update_data(purchase_product_id=str(product_id), service_input=None)
+            await callback.message.answer(service.prompt(product, mapping, connection))
+            await callback.answer()
+            return
+        # stock None: giao tay chưa nối nguồn (không giới hạn); dịch vụ hỏi trước đã rẽ nhánh ở trên
         limit = min(stock.stock, 99) if stock.stock is not None else 99
         if await one_per_order(session, product):
             limit = 1
     await state.set_state(PurchaseForm.quantity)
-    await state.update_data(purchase_product_id=str(product_id))
+    await state.update_data(purchase_product_id=str(product_id), service_input=None)
     quick = [n for n in QUICK_QUANTITIES if n <= limit]
     await callback.message.answer(
         f"🔢 <b>Chọn số lượng muốn mua</b>\n"
@@ -1080,7 +1134,7 @@ async def _apply_purchase_quantity(
         return
     async with SessionLocal() as session:
         bot = await _find_bot_instance(session, bot_id)
-        product = await get_active_product(session, product_id, bot.partner_id)
+        product = await get_active_product(session, product_id, bot.partner_id, bot.id)
         if product is None:
             await state.clear()
             await reply_to.answer("Sản phẩm không còn bán. Gửi /start để chọn lại.")
@@ -1117,16 +1171,16 @@ async def _apply_purchase_quantity(
     await _offer_payment(
         reply_to, state, quantity, product.price_vnd * quantity,
         f"📦 {html.escape(product.name)} × {quantity}\n", payment_account, wallet_balance,
-        usdt_ready=usdt_ready,
+        product_id=product.id, usdt_ready=usdt_ready,
     )
 
 
 async def _offer_payment(
     reply_to: Message, state: FSMContext, quantity: int, total_vnd: int, summary: str,
-    payment_account, wallet_balance: int | None, *, usdt_ready: bool = False,
+    payment_account, wallet_balance: int | None, *, product_id: uuid.UUID,
+    service_input: str | None = None, usdt_ready: bool = False,
 ) -> None:
-    await state.set_state(PurchaseForm.payment)
-    await state.update_data(purchase_quantity=quantity)
+    await state.set_state(None)  # chốt số lượng rồi: bấm lại nút số lượng không gửi hai báo giá
     rows = []
     if payment_account is not None:
         rows.append(
@@ -1154,7 +1208,7 @@ async def _offer_payment(
             ]
         )
     rows.append([InlineKeyboardButton(text="⬅️ Chọn lại sản phẩm", callback_data="home")])
-    await reply_to.answer(
+    sent = await reply_to.answer(
         "🛒 <b>Chọn cách thanh toán</b>\n\n"
         + summary
         + f"💰 Tổng: <b>{money(total_vnd)}</b>\n"
@@ -1162,30 +1216,121 @@ async def _offer_payment(
         + ("\n\n⚠️ Hiện chưa có cách thanh toán khả dụng." if len(rows) == 1 else ""),
         reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
     )
+    # Gửi xong mới mở thanh toán: nút ở tin báo giá cũ không được trả tiền theo báo giá mới
+    # Ghi lại đủ cả báo giá: khách có thể vừa bấm món khác trong lúc chờ gửi tin này.
+    await state.update_data(
+        purchase_product_id=str(product_id), service_input=service_input,
+        purchase_quantity=quantity, purchase_total=total_vnd,
+        purchase_message_id=getattr(sent, "message_id", None),
+    )
+    await state.set_state(PurchaseForm.payment)
 
 
-async def _tell_supplier_problem(callback: CallbackQuery, shortage: Shortage) -> None:
-    """Source wallet too short, nothing was charged. Customer: bot problem, contact support
-    (never the supplier or its balance). Admin: which source needs money."""
+@router.message(PurchaseForm.service_input)
+async def receive_service_input(message: Message, state: FSMContext) -> None:
+    if message.from_user is None or message.chat.type != "private":
+        return
+    data = await state.get_data()
+    try:
+        product_id = uuid.UUID(data["purchase_product_id"])
+    except (KeyError, ValueError):
+        await state.clear()
+        await message.answer("Phiên chọn hàng đã hết. Gửi /start để chọn lại.")
+        return
+    async with SessionLocal() as session:
+        bot = await _find_bot_instance(session, message.bot.id)
+        product = await get_active_product(session, product_id, bot.partner_id, bot.id)
+        if product is None or not (await product_shop_state(session, product)).available:
+            await state.clear()
+            await message.answer("Sản phẩm đang tạm ngưng. Gửi /start để chọn lại.")
+            return
+        found = await ext.service_for(session, product.id)
+        if found is None or not found[0].asks_first:
+            await state.clear()
+            await message.answer("Sản phẩm đang tạm ngưng. Gửi /start để chọn lại.")
+            return
+        try:
+            offer = await found[0].quote(session, product, message.text or "")
+        except ext.InputError as exc:
+            await message.answer(f"❌ {exc}\nGửi lại, hoặc /start để huỷ.")
+            return
+        payment_account = await _payment_account_for_bot(session, bot)
+        usdt_ready = await ready_usdt_account(session, bot) is not None
+        user = await _find_user(session, message.from_user.id)
+        wallet_balance = (
+            await session.scalar(
+                select(Wallet.balance_vnd).where(
+                    Wallet.user_id == user.id,
+                    Wallet.partner_id == bot.partner_id
+                    if bot.partner_id is not None
+                    else Wallet.partner_id.is_(None),
+                )
+            )
+            if user
+            else 0
+        )
+    await _offer_payment(
+        message, state, offer.quantity, offer.total_vnd,
+        f"📦 {html.escape(product.name)}\n{offer.summary}",
+        payment_account, wallet_balance, product_id=product.id, service_input=offer.text,
+        usdt_ready=usdt_ready,
+    )
+
+
+async def _tell_supplier_problem(
+    callback: CallbackQuery, shortage: Shortage, *, order_id: uuid.UUID | None = None,
+    product_id: uuid.UUID | None = None, quantity: int = 1, info: str | None = None,
+) -> None:
+    """Khách bấm trả bằng số dư bot mà ví nguồn thiếu: chưa trừ gì, mời nhắn shop (không nhắc tới
+    nguồn). Admin: nguồn nào cần nạp, khách nào muốn mua gì. Món theo order_id hoặc product_id."""
     async with SessionLocal() as session:
         user = await _find_user(session, callback.from_user.id)
+        name = shortage.product_name
+        if order_id is not None:
+            row = (await session.execute(
+                select(OrderItem.product_name_snapshot, OrderItem.quantity,
+                       ServiceWorkOrder.customer_info)
+                .outerjoin(ServiceWorkOrder, ServiceWorkOrder.order_id == OrderItem.order_id)
+                .where(OrderItem.order_id == order_id).limit(1)
+            )).first()
+            if row is not None:
+                name, quantity, info = row
+        elif product_id is not None and (product := await session.get(Product, product_id)):
+            name = product.name
+        customer = (
+            buyer_lines(user, name, quantity, info)
+            + "\nKhách trả bằng số dư bot: chưa bị trừ tiền, bot đã mời khách nhắn shop."
+        )
         bot_instance = await _find_bot_instance(session, callback.bot.id)
         configuration = await get_bot_configuration(session, bot_instance.id)
-        try:
-            await alert_supplier_short(session, shortage)
-            await session.commit()
-        except Exception:
-            logger.exception("Không tạo được cảnh báo nguồn thiếu số dư")
-    language = user_language(user.language_code if user else None)
-    support = configuration.support_username if configuration else None
-    await callback.message.answer(problem_text(language, support))
+        language = user_language(user.language_code if user else None)
+        support = configuration.support_username if configuration else None
+        await report_shortage(session, shortage, customer)
+    await callback.message.answer(
+        problem_text(language, support), reply_markup=support_markup(language, support)
+    )
     await callback.answer()
+
+
+_checking_out: set[tuple[int, int]] = set()  # (bot, khách) đang chốt đơn
 
 
 @router.callback_query(PurchaseForm.payment, F.data.startswith("payment_method:"))
 async def checkout(callback: CallbackQuery, state: FSMContext) -> None:
     if callback.from_user is None:
         return
+    who = callback.bot.id, callback.from_user.id
+    if who in _checking_out:  # bấm hai lần liền: không tạo và trừ tiền hai đơn
+        await callback.answer("Đang xử lý, vui lòng chờ")
+        return
+    _checking_out.add(who)
+    try:
+        await _checkout(callback, state)
+    finally:
+        _checking_out.discard(who)
+
+
+async def _checkout(callback: CallbackQuery, state: FSMContext) -> None:
     method = callback.data.split(":", 1)[1]
     if method not in {"bank", "wallet", "usdt"}:
         await callback.answer("Cách thanh toán không hợp lệ", show_alert=True)
@@ -1198,6 +1343,12 @@ async def checkout(callback: CallbackQuery, state: FSMContext) -> None:
         await state.clear()
         await callback.answer("Phiên mua hàng đã hết. Gửi /start để chọn lại.", show_alert=True)
         return
+    quoted_in = data.get("purchase_message_id")
+    if quoted_in is not None and callback.message.message_id != quoted_in:
+        await callback.answer(
+            "Đây là báo giá cũ. Hãy bấm ở tin chọn cách thanh toán mới nhất.", show_alert=True
+        )
+        return
     reused_order_codes: list[str] = []
     async with SessionLocal() as session:
         try:
@@ -1206,6 +1357,8 @@ async def checkout(callback: CallbackQuery, state: FSMContext) -> None:
                 if user is None:
                     raise OrderError("Hãy gửi /start trước khi tạo đơn")
                 bot_instance = await _find_bot_instance(session, callback.bot.id)
+                if await is_hidden_on_bot(session, product_id, bot_instance.id):
+                    raise OrderError("Sản phẩm không còn bán")
                 if (
                     method == "bank"
                     and await _payment_account_for_bot(session, bot_instance) is None
@@ -1221,7 +1374,20 @@ async def checkout(callback: CallbackQuery, state: FSMContext) -> None:
                     quantity=quantity,
                     bot_instance_id=bot_instance.id,
                     reused_order_codes=reused_order_codes,
+                    service_input=data.get("service_input"),
+                    allow_short=method != "wallet",
                 )
+                shown_total = data.get("purchase_total")
+                if (
+                    shown_total is not None
+                    # đơn cũ mở lại giữ giá lúc đặt, nhưng không bao giờ cao hơn giá vừa thấy
+                    and (order.total_vnd > shown_total
+                         or order.total_vnd != shown_total and not reused_order_codes)
+                ):
+                    raise OrderError(
+                        f"Giá vừa thay đổi, tổng mới là {money(order.total_vnd)}. "
+                        "Bạn chưa bị trừ tiền, hãy chọn lại sản phẩm để mua theo giá mới."
+                    )
                 payment_account = await _payment_account_for_bot(session, bot_instance)
                 if payment_account is None or payment_account.id != order.payment_account_id:
                     payment_account = None
@@ -1245,13 +1411,14 @@ async def checkout(callback: CallbackQuery, state: FSMContext) -> None:
                         bot_instance_id=bot_instance.id,
                     )
         except SupplierFundsError as exc:
-            await _tell_supplier_problem(callback, exc.shortage)
+            await _tell_supplier_problem(
+                callback, exc.shortage, product_id=product_id, quantity=quantity,
+                info=data.get("service_input"),
+            )
             return
-        except OrderError as exc:
+        except (OrderError, WalletPurchaseError) as exc:
             await callback.answer(str(exc), show_alert=True)
-            return
-        except WalletPurchaseError as exc:
-            await callback.answer(str(exc), show_alert=True)
+            await save_price(session, product_id, quantity)
             return
     await state.clear()
     if method == "usdt":
@@ -1357,10 +1524,16 @@ async def pay_with_wallet(callback: CallbackQuery) -> None:
                 )
                 language = user_language(user.language_code)
     except SupplierFundsError as exc:
-        await _tell_supplier_problem(callback, exc.shortage)
+        await _tell_supplier_problem(callback, exc.shortage, order_id=order_id)
         return
     except WalletPurchaseError as exc:
         await callback.answer(str(exc), show_alert=True)
+        async with SessionLocal() as session:
+            item = await session.scalar(
+                select(OrderItem).where(OrderItem.order_id == order_id).limit(1)
+            )
+            if item is not None and item.product_id is not None:
+                await save_price(session, item.product_id, item.quantity)
         return
     await _replace_payment_prompt(
         callback,
@@ -1535,6 +1708,7 @@ async def view_order_item(callback: CallbackQuery) -> None:
             product_name=item.product_name_snapshot,
             delivery_payload=payload,
             warranty_days=item.warranty_days_snapshot,
+            warranty_hours=item.warranty_hours_snapshot,
             post_purchase_note=item.post_purchase_note_snapshot,
             order_code=order.order_code,
             total_vnd=order.total_vnd,
@@ -1561,11 +1735,19 @@ async def view_order_item(callback: CallbackQuery) -> None:
             product_name=item.product_name_snapshot,
             total_vnd=order.total_vnd,
         )
-    await callback.message.answer_document(document, caption=caption)
-    if len(message) <= 4096:
-        await callback.message.answer(message, reply_markup=delivery_copy_keyboard(payload))
     async with SessionLocal() as session:
         product = await session.get(Product, item.product_id)
+        extra, keyboard = (
+            await ext.delivery_extra(session, item.product_id, order, payload)
+            if delivery is not None else ("", None)
+        )
+    await callback.message.answer_document(document, caption=caption)
+    if len(message + extra) <= 4096:
+        message += extra
+    if len(message) <= 4096:
+        await callback.message.answer(
+            message, reply_markup=keyboard or delivery_copy_keyboard(payload)
+        )
     if product is not None and product.post_purchase_image_data:
         await callback.message.answer_photo(
             BufferedInputFile(
@@ -1826,12 +2008,30 @@ async def _usdt_payment(
                     if kind == "o":
                         order = await session.scalar(
                             select(Order)
-                            .options(selectinload(Order.payment_attempts))
+                            .options(
+                                selectinload(Order.payment_attempts), selectinload(Order.items)
+                            )
                             .where(Order.id == uuid.UUID(ref), Order.user_id == user.id)
                             .with_for_update()
                         )
                         if order is None or order.status != OrderStatus.PENDING_PAYMENT:
                             return t(language, "order_cannot_cancel")
+                        product = (
+                            await session.get(Product, order.items[0].product_id)
+                            if order.items else None
+                        )
+                        if product is not None:  # đọc lại số dư nguồn; thiếu thì vẫn đưa mã
+                            try:
+                                await ensure_supplier_funds(
+                                    session, product, order.items[0].quantity
+                                )
+                            except SupplierFundsError as exc:
+                                await alert_order_waiting(session, exc.shortage)
+                        if notice := await price_change_notice(session, order):
+                            return notice
+                        if not await hold_pending_order(session, order):
+                            return t(language, "order_cannot_cancel")
+                        await session.refresh(order, ["payment_attempts"])
                         attempt = await order_attempt(
                             session, order=order, account=account, method=method
                         )
@@ -1934,11 +2134,13 @@ async def cancel_order(callback: CallbackQuery) -> None:
             if order is None or order.status != OrderStatus.PENDING_PAYMENT:
                 await callback.answer(t(language, "order_cannot_cancel"), show_alert=True)
                 return
-            await cancel_pending_order(
+            if not await cancel_pending_order(
                 session,
                 order,
                 reason="Khách chủ động hủy đơn trước khi thanh toán.",
-            )
+            ):
+                await callback.answer(t(language, "order_cannot_cancel"), show_alert=True)
+                return
             order_code = order.order_code
     await _replace_payment_prompt(
         callback,
@@ -1946,40 +2148,6 @@ async def cancel_order(callback: CallbackQuery) -> None:
         main_menu(language),
     )
     await callback.answer()
-
-
-def _replied_bot_text(message: Message) -> str:
-    replied = message.reply_to_message
-    if replied is None or replied.from_user is None or replied.from_user.id != message.bot.id:
-        return ""
-    return replied.text or replied.caption or ""
-
-
-async def _is_admin_delivery_reply(message: Message) -> bool:
-    replied_text = _replied_bot_text(message)
-    if not replied_text or message.from_user is None:
-        return False
-    async with SessionLocal() as session:
-        bot_instance = await _find_bot_instance(session, message.bot.id)
-        return await is_admin_delivery_reply(
-            session, bot_instance.id, message.from_user.id, replied_text
-        )
-
-
-# Before the customer-info catch-all: an admin replying to an order alert delivers that order.
-# Anyone else (or a reply to another message) falls through untouched.
-@router.message(F.reply_to_message, F.text, _is_admin_delivery_reply)
-async def admin_reply_delivery(message: Message) -> None:
-    async with SessionLocal() as session:
-        bot_instance = await _find_bot_instance(session, message.bot.id)
-        answer = await deliver_from_admin_reply(
-            session,
-            bot_instance_id=bot_instance.id,
-            admin_telegram_id=message.from_user.id,
-            replied_text=_replied_bot_text(message),
-            result=message.text,
-        )
-    await message.answer(answer)
 
 
 def _order_from_callback(callback: CallbackQuery, prefix: str) -> uuid.UUID | None:
@@ -2096,3 +2264,7 @@ async def receive_customer_info(message: Message) -> None:
         )
     if reply:
         await message.answer(reply)
+
+
+for _router in ext.bot_routers():  # nút của phần riêng (ext.py), dùng chung ngôn ngữ và giới hạn
+    router.include_router(_router)

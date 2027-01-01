@@ -12,6 +12,7 @@ from sqlalchemy import (
     LargeBinary,
     String,
     Text,
+    false,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -100,7 +101,8 @@ class Product(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     post_purchase_image_mime: Mapped[str | None] = mapped_column(String(40), nullable=True)
     # MANUAL_SERVICE: asked to the customer after payment (e.g. their email); None = ask nothing.
     customer_info_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
-    # MANUAL_SERVICE: mã dịch vụ ở nguồn kiểu OTP; có mã thì bot tự thuê số (otp_rental.py)
+    # MANUAL_SERVICE: not None = OTP rental product; after payment the bot rents a
+    # OTP number (value unused: the service id is looked up at rent time).
     otp_service_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # nhân viên tự giao đơn giao tay của sản phẩm này: bot báo đơn tới Telegram của họ (0057)
     assigned_staff_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -116,6 +118,7 @@ class Product(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         Enum(ProductStatus, native_enum=False), default=ProductStatus.DRAFT
     )
     warranty_days: Mapped[int] = mapped_column(Integer, default=0)
+    warranty_hours: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # cộng thêm vào ngày
     duration_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     renewable: Mapped[bool] = mapped_column(default=False)
     processing_time_text: Mapped[str | None] = mapped_column(String(255), nullable=True)
@@ -123,6 +126,8 @@ class Product(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     show_on_shop_home: Mapped[bool] = mapped_column(default=False, index=True)
     show_stock_stats: Mapped[bool] = mapped_column(default=True)
     external_account_url_encrypted: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    # nhiều nguồn API: False = bot tự dùng nguồn rẻ nhất, True = theo thứ tự admin xếp tay (0063)
+    manual_source_order: Mapped[bool] = mapped_column(default=False, server_default=false())
 
     category: Mapped[Category] = relationship(back_populates="products")
     inventory_items: Mapped[list["InventoryItem"]] = relationship(back_populates="product")

@@ -18,8 +18,10 @@ function mk(){d=document.createElement('dialog');d.className='hp-dlg';d.id='xn-d
     else if(src._go)src._go()})}
 function chk(){var ok=$('.hp-ok',d),w=$('#xn-why',d),c=$('#xn-chu',d);
   var v=(!w||w.value.trim().length>2)&&(!c||c.value.trim()===src.dataset.xnChu);ok.disabled=!v||busy;return v}
+// tên khách, tên hàng nằm trong câu này: chỉ giữ thẻ <b>, còn lại hiện thành chữ (không chạy HTML của người lạ)
+function chu(t){return (t||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/&lt;(\/?b)>/g,'<$1>')}
 window.kxn=function(b){if(!d)mk();src=b;src._f=b.form||b.closest('form');busy=false;$('#xn-h',d).textContent=b.dataset.xn;
-  var h='<p class="hp-alarm">'+(b.dataset.xnB||'')+'</p>';
+  var h='<p class="hp-alarm">'+chu(b.dataset.xnB)+'</p>';
   if(b.hasAttribute('data-xn-ly'))h+='<div class="k-field"><label for="xn-why">Lý do <span class="hp-req">(bắt buộc)</span></label><textarea class="k-in" id="xn-why" placeholder="Ví dụ: khách báo tài khoản lỗi, đã kiểm tra"></textarea></div>';
   if(b.dataset.xnChu)h+='<div class="k-field"><label for="xn-chu">Gõ <b>'+b.dataset.xnChu+'</b> để xác nhận</label><input class="k-in" id="xn-chu" autocomplete="off"></div>';
   h+='<p class="hp-small muted">Bấm một lần là làm ngay: nút khoá lại sau khi bấm để không làm trùng.</p>';

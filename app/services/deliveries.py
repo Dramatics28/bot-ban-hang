@@ -7,6 +7,7 @@ from aiogram.types import BufferedInputFile
 from sqlalchemy import select, update
 from sqlalchemy.orm import selectinload
 
+from app import ext
 from app.core.security import decrypt_secret
 from app.db.session import SessionLocal
 from app.models.catalog import InventoryItem, InventoryStatus, Product
@@ -25,7 +26,6 @@ from app.services.admin_telegram import (
     notify_paid_manual_orders,
 )
 from app.services.order_info import request_customer_info
-from app.services.otp_rental import process_otp_jobs
 from app.services.telegram_sender import send_for_bot_user
 from app.services.run_window import pause, running
 
@@ -319,10 +319,17 @@ async def deliver_pending_orders(bot: Bot | None = None) -> int:
                 product_name=item.product_name_snapshot,
                 delivery_payload=payload,
                 warranty_days=item.warranty_days_snapshot,
+                warranty_hours=item.warranty_hours_snapshot,
                 post_purchase_note=item.post_purchase_note_snapshot,
                 order_code=order.order_code,
                 total_vnd=order.total_vnd,
             )
+            async with SessionLocal() as session:
+                extra, keyboard = await ext.delivery_extra(
+                    session, item.product_id, order, payload
+                )
+            if len(message + extra) <= 4096:
+                message += extra
             sent = await asyncio.wait_for(
                 send_for_bot_user(
                     bot_instance_id=order.bot_instance_id,
@@ -395,7 +402,7 @@ async def deliver_pending_orders(bot: Bot | None = None) -> int:
                     user_id=order.user_id,
                     fallback_chat_id=order.user.telegram_chat_id,
                     text=message,
-                    reply_markup=delivery_copy_keyboard(payload),
+                    reply_markup=keyboard or delivery_copy_keyboard(payload),
                     fallback_bot=bot,
                 )
             except Exception:
@@ -415,10 +422,16 @@ async def deliver_submitted_services(bot: Bot | None = None) -> int:
         try:
             item = order.items[0]
             result = decrypt_secret(job.result_encrypted) if job.result_encrypted else ""
+            attachment = None  # vài dịch vụ giao kèm tệp riêng
+            for service in ext.services():
+                result, attachment = service.split_result(result)
+                if attachment is not None:
+                    break
             message = build_delivery_message(
                 product_name=item.product_name_snapshot,
                 delivery_payload=result,
                 warranty_days=item.warranty_days_snapshot,
+                warranty_hours=item.warranty_hours_snapshot,
                 post_purchase_note=item.post_purchase_note_snapshot,
                 order_code=order.order_code,
                 total_vnd=order.total_vnd,
@@ -434,6 +447,10 @@ async def deliver_submitted_services(bot: Bot | None = None) -> int:
                         total_vnd=order.total_vnd,
                     ),
                     document=BufferedInputFile(
+                        attachment[0], filename=f"{order.order_code}.{attachment[1]}"
+                    )
+                    if attachment is not None
+                    else BufferedInputFile(
                         build_delivery_document(
                             order_code=order.order_code,
                             product_name=item.product_name_snapshot,
@@ -499,10 +516,11 @@ async def run_delivery_worker(bot: Bot | None = None) -> None:
             await deliver_pending_orders(bot)
             await deliver_submitted_services(bot)
             await request_customer_info(bot)
-            await notify_paid_manual_orders()
+            await notify_paid_manual_orders(bot)
             await notify_fulfilled_orders()
             await forward_admin_notifications(bot)
-            await process_otp_jobs(bot)
+            for service in ext.services():
+                await service.process_jobs(bot)
         except Exception:
             logger.exception("Tác vụ giao hàng gặp lỗi")
         await pause(3)

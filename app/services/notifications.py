@@ -7,6 +7,7 @@ from pathlib import Path
 
 from aiogram import Bot
 from aiogram.client.default import DefaultBotProperties
+from aiogram.exceptions import TelegramForbiddenError
 from aiogram.types import FSInputFile
 from sqlalchemy.engine import make_url
 from sqlalchemy import func, select
@@ -30,7 +31,7 @@ from app.models.organization import (
     NotificationDeliveryStatus,
 )
 from app.models.user import User, UserStatus
-from app.services.catalog import get_stock_count
+from app.services.catalog import get_stock_count, is_hidden_on_bot
 from app.services.run_window import pause, running
 
 logger = logging.getLogger(__name__)
@@ -140,6 +141,7 @@ async def queue_campaign(
             or product.partner_id != bot_instance.partner_id
             or product.status != ProductStatus.ACTIVE
             or not product.is_available
+            or await is_hidden_on_bot(session, product.id, bot_instance_id)
         ):
             raise ValueError("Sản phẩm không còn bán trên bot đã chọn")
     configuration = await session.scalar(
@@ -249,6 +251,8 @@ async def queue_stock_added_notifications(
     )
     queued = 0
     for bot in bots:
+        if await is_hidden_on_bot(session, product.id, bot.id):
+            continue
         configuration = await session.scalar(
             select(BotConfiguration).where(BotConfiguration.bot_instance_id == bot.id)
         )
@@ -347,6 +351,7 @@ async def deliver_notification_batch(bot: Bot | None = None, batch_size: int = 2
     touched_campaigns: set[uuid.UUID] = set()
     bot_cache: dict[uuid.UUID, Bot] = {}
     for delivery, campaign, user, subscriber, bot_instance in rows:
+        blocked = False
         touched_campaigns.add(campaign.id)
         if (
             not user.notification_enabled
@@ -379,6 +384,13 @@ async def deliver_notification_batch(bot: Bot | None = None, batch_size: int = 2
                 final_status = NotificationDeliveryStatus.SENT
                 sent_message_id = sent.message_id
                 last_error = None
+            except TelegramForbiddenError as exc:
+                # Khách chặn bot hoặc xoá tài khoản: thử lại cũng vô ích, ngừng gửi hẳn.
+                # Khách quay lại dùng bot thì upsert_bot_subscriber bật lại.
+                blocked = True
+                final_status = NotificationDeliveryStatus.FAILED
+                sent_message_id = None
+                last_error = str(exc)[:500]
             except Exception as exc:
                 final_status = (
                     NotificationDeliveryStatus.FAILED
@@ -397,6 +409,10 @@ async def deliver_notification_batch(bot: Bot | None = None, batch_size: int = 2
                 stored.last_error = last_error
                 if final_status == NotificationDeliveryStatus.SENT:
                     stored.sent_at = datetime.now(UTC)
+                if blocked:
+                    stored_subscriber = await session.get(BotSubscriber, subscriber.id)
+                    if stored_subscriber is not None:
+                        stored_subscriber.notification_enabled = False
                 await session.commit()
 
     for managed_bot in bot_cache.values():

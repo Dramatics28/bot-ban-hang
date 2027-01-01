@@ -6,17 +6,19 @@ from fastapi import Depends, FastAPI, Request
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import ext
 from app.core.config import get_settings
-from app.web.touch_icon import router as touch_icon_router
-from app.services.admin_auth import SESSION_SECONDS, create_session_token, read_session_token
 from app.db.session import get_session
+from app.services.admin_auth import SESSION_SECONDS, create_session_token, read_session_token
 from app.services.heartbeat import run_external_heartbeat
+from app.web import partner_sources  # noqa: F401  (đăng ký thêm route vào partner_router)
+from app.web.customer_api import router as customer_api_router
 from app.web.moi import router as moi_router
 from app.web.old_links import router as old_links_router
 from app.web.partner import router as partner_router
 from app.web.staff import router as staff_router
+from app.web.touch_icon import router as touch_icon_router
 from app.web.webhooks import router as webhook_router
-from app.web.customer_api import router as customer_api_router
 
 
 @asynccontextmanager
@@ -77,6 +79,7 @@ app.include_router(partner_router)
 app.include_router(staff_router)
 app.include_router(webhook_router)
 app.include_router(customer_api_router)
+ext.register_web(app)  # trang riêng của shop, nếu có app/rieng
 
 
 @app.get("/health")

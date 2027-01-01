@@ -48,6 +48,6 @@ fi.addEventListener('change',function(){var x=fi.files&&fi.files[0];if(!x){v.hid
   {% if item %}<dt>Sản phẩm</dt><dd><span class="ord-p">{% if product %}{{ webimg(product, 'sp', 'sm', cat=category) }}{% endif %}{{ item.product_name_snapshot }}</span></dd>{% endif %}
   <dt>Khách</dt><dd>{{ u.first_name or u.telegram_username or u.telegram_user_id }}{% if u.telegram_username %} · @{{ u.telegram_username }}{% endif %}</dd>
   <dt>Đã trả</dt><dd><b class="num">{{ order.total_vnd|vnd }}</b></dd>
-  {% if item %}<dt>Bảo hành</dt><dd>{{ item.warranty_days_snapshot }} ngày{% if order.delivered_at %} từ {{ order.delivered_at|dt('%d/%m/%Y') }}{% endif %}</dd>{% endif %}
+  {% if item %}<dt>Bảo hành</dt><dd>{{ item.warranty_text }}{% if order.delivered_at %} từ {{ order.delivered_at|dt('%H:%M %d/%m/%Y') }}{% endif %}</dd>{% endif %}
 </dl></div></section></div></div>
 {% endblock %}

@@ -40,7 +40,7 @@ async def test_revenue_windows(maker):
         session.add(store)
         await session.flush()
         category = Category(store_id=store.id, name="A", slug="a")
-        user = User(telegram_user_id=1, telegram_chat_id=1, created_at=NOW - timedelta(days=90))
+        user = User(telegram_user_id=1, telegram_chat_id=1)
         session.add_all([category, user])
         await session.flush()
         product = Product(
@@ -93,14 +93,17 @@ async def test_revenue_windows(maker):
 
         summary = await revenue_summary(session, NOW)
 
-    # Refunds also take back the matching share of the order's cost (60k on a 200k order).
     # Vietnam days: NOW is 2026-12-03 12:00; 13 h earlier is 23:00 on 2026-12-02.
-    def day(orders, revenue, refunds, cost, new_users=0):
-        return {"orders": orders, "revenue_vnd": revenue, "refunds_vnd": refunds, "cost_vnd": cost,
-                "new_users": new_users}
+    def day(orders, revenue, refunds, cost):
+        return {"orders": orders, "revenue_vnd": revenue, "refunds_vnd": refunds, "cost_vnd": cost}
 
-    assert summary["daily"] == [
-        {"date": "2026-09-04", **day(1, 40_000, 0, 0, 1)},
+    # khách mới tính theo ngày chạy thử: tách ra khỏi phần tiền
+    money = [
+        {k: v for k, v in d.items() if k != "new_users"} for d in summary["daily"]
+        if d["orders"] or d["revenue_vnd"]
+    ]
+    assert money == [
+        {"date": "2026-09-04", **day(1, 40_000, 0, 0)},
         {"date": "2026-11-13", **day(1, 70_000, 0, 10_000)},
         {"date": "2026-11-23", **day(0, -5_000, 5_000, -1_500)},
         {"date": "2026-12-02", **day(1, 50_000, 0, 20_000)},

@@ -1,0 +1,9 @@
+{% extends "ctv/base.html" %}
+{% block body %}
+<div class="k-head"><div><h1>Kho hàng</h1><p>Hàng bạn tự nhập để bot giao</p></div></div>
+<section class="k-panel">{% if rows %}<table class="k-tbl few"><thead><tr><th>Sản phẩm</th><th class="r">Còn</th><th class="r">Đang giữ</th><th class="r">Đã bán</th><th class="acts-td r"></th></tr></thead><tbody>
+{% for x in rows %}<tr><td><b>{{ x.p.name }}</b><small>{{ x.p.category.name }}</small></td>{% if x.linked %}<td class="r" data-l="Còn">Tự lấy từ API</td>{% else %}<td class="r" data-l="Còn"><b class="num">{{ x.n.get('AVAILABLE', 0) }}</b></td>{% endif %}
+<td class="r" data-l="Đang giữ"><span class="num">{{ x.n.get('RESERVED', 0) }}</span></td><td class="r" data-l="Đã bán"><span class="num">{{ x.n.get('SOLD', 0) }}</span></td>
+<td class="acts-td r"><div class="acts">{% if not x.linked %}<a class="btn" href="/partner/products/{{ x.p.id }}/inventory">Nhập thêm</a>{% endif %}</div></td></tr>{% endfor %}</tbody></table>
+{% else %}<div class="k-empty">{{ I('folder') }}<b>Chưa có sản phẩm nào cần kho</b><a class="btn" href="/partner/catalog">Mở Sản phẩm</a></div>{% endif %}</section>
+{% endblock %}

@@ -1,6 +1,6 @@
 import enum
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 from sqlalchemy import BigInteger, DateTime, Enum, ForeignKey, Integer, String, Text
@@ -8,6 +8,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
 from app.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
+from app.services.warranty_time import warranty_label, warranty_span
 
 if TYPE_CHECKING:
     from app.models.payment import PaymentAttempt
@@ -81,6 +82,7 @@ class OrderItem(UUIDPrimaryKeyMixin, Base):
     profit_share_basis_points_snapshot: Mapped[int] = mapped_column(Integer, default=0)
     quantity: Mapped[int] = mapped_column(Integer, default=1)
     warranty_days_snapshot: Mapped[int] = mapped_column(Integer, default=0)
+    warranty_hours_snapshot: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     post_purchase_note_snapshot: Mapped[str] = mapped_column(Text, default="")
     # Usage-period messages (product.duration_days after delivery): "3 days left", "expired".
     expiry_reminder_sent_at: Mapped[datetime | None] = mapped_column(
@@ -91,3 +93,11 @@ class OrderItem(UUIDPrimaryKeyMixin, Base):
     )
 
     order: Mapped[Order] = relationship(back_populates="items")
+
+    @property
+    def warranty_span(self) -> timedelta:
+        return warranty_span(self.warranty_days_snapshot, self.warranty_hours_snapshot)
+
+    @property
+    def warranty_text(self) -> str:
+        return warranty_label(self.warranty_days_snapshot, self.warranty_hours_snapshot)

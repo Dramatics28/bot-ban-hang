@@ -10,8 +10,9 @@ import re
 from datetime import UTC, datetime
 
 from aiogram import Bot
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 
+from app import ext
 from app.db.session import SessionLocal
 from app.models.catalog import Product
 from app.models.order import Order, OrderItem, OrderStatus
@@ -19,6 +20,7 @@ from app.models.payment import ServiceWorkOrder, ServiceWorkStatus
 from app.models.user import User
 from app.services.admin_notifications import add_admin_notification
 from app.services.catalog_icons import premium_html
+from app.services.short_orders import refund_if_short
 from app.services.telegram_sender import send_for_bot_user
 
 logger = logging.getLogger(__name__)
@@ -41,6 +43,7 @@ def _waiting_query(user_id, bot_instance_id):
             Order,
             OrderItem.product_name_snapshot,
             Product.customer_info_prompt,
+            OrderItem.product_id,
         )
         .join(Order, Order.id == ServiceWorkOrder.order_id)
         .join(OrderItem, OrderItem.order_id == Order.id)
@@ -58,6 +61,19 @@ def _waiting_query(user_id, bot_instance_id):
     )
 
 
+async def _asking_service(session, product_id):
+    """Dịch vụ tự hỏi khách sau khi trả tiền (kể cả khi sản phẩm không có câu hỏi riêng)."""
+    found = await ext.service_for(session, product_id)
+    return found[0] if found is not None and found[0].after_paid_prompt else None
+
+
+async def _next_prompt(session, row) -> str:
+    if row[3]:
+        return f"✍️ {html.escape(row[3])}"
+    asking = await _asking_service(session, row[4])
+    return f"🔐 {asking.after_paid_prompt}" if asking else ""
+
+
 async def request_customer_info(bot: Bot | None = None) -> int:
     """Send the product's prompt once to every paid manual-service order that needs it."""
     async with SessionLocal() as session:
@@ -71,14 +87,22 @@ async def request_customer_info(bot: Bot | None = None) -> int:
                     Order.status == OrderStatus.PAID,
                     ServiceWorkOrder.status == ServiceWorkStatus.READY,
                     ServiceWorkOrder.info_requested_at.is_(None),
-                    Product.customer_info_prompt.is_not(None),
-                    Product.customer_info_prompt != "",
+                    or_(
+                        Product.customer_info_prompt.is_not(None)
+                        & (Product.customer_info_prompt != ""),
+                        *(
+                            Product.id.in_(service.product_ids())
+                            for service in ext.services() if service.after_paid_prompt
+                        ),
+                    ),
                 )
                 .limit(20)
             )
         )
     sent = 0
     for job_id in job_ids:
+        if await refund_if_short(job_id, bot):
+            continue
         async with SessionLocal() as session:
             claimed = await session.scalar(
                 update(ServiceWorkOrder)
@@ -93,13 +117,23 @@ async def request_customer_info(bot: Bot | None = None) -> int:
             item = await session.scalar(select(OrderItem).where(OrderItem.order_id == order.id))
             product = await session.get(Product, item.product_id)
             user = await session.get(User, order.user_id)
+            asking = None
+            if not product.customer_info_prompt:  # no prompt of its own
+                asking = await _asking_service(session, product.id)
+                if asking is None:  # vừa gỡ liên kết hoặc xoá câu hỏi: chưa đánh dấu là đã hỏi
+                    await session.rollback()
+                    continue
             await session.commit()
         text = (
             "✅ <b>Thanh toán thành công!</b>\n"
             f"🧾 Đơn <code>{html.escape(order.order_code)}</code>\n"
             f"📦 {html.escape(item.product_name_snapshot)} x{item.quantity} · "
             f"<b>{_money(order.total_vnd)}</b>\n\n"
-            f"✍️ {premium_html(product.customer_info_prompt)}"
+            + (
+                f"✍️ {premium_html(product.customer_info_prompt)}"
+                if product.customer_info_prompt
+                else f"🔐 {asking.after_paid_prompt}"  # HTML on purpose
+            )
         )
         try:
             await send_for_bot_user(
@@ -121,9 +155,17 @@ async def save_customer_info(session, *, user_id, bot_instance_id, text: str) ->
     row = (await session.execute(_waiting_query(user_id, bot_instance_id))).first()
     if row is None:
         return None
-    job, order, product_name, prompt = row
+    job, order, product_name, prompt, product_id = row
     prompt = prompt or ""
     value = text.strip()
+    if (asking := await _asking_service(session, product_id)) is not None:
+        info, answer = asking.take_info(value)
+        if info is not None:
+            job.customer_info = info  # the service's own worker picks it up and checks it
+            await session.commit()
+        first, _, rest = answer.partition("\n")
+        code = f"🧾 Đơn <code>{html.escape(order.order_code)}</code>"
+        return "\n".join(x for x in (first, code, rest) if x)
     if (
         not value
         or len(value) > MAX_INFO_LENGTH
@@ -160,7 +202,7 @@ async def save_customer_info(session, *, user_id, bot_instance_id, text: str) ->
     if following is not None:
         reply += (
             f"\n\n📝 Đơn <code>{html.escape(following[1].order_code)}</code> cũng cần thông tin:\n"
-            f"✍️ {html.escape(following[3] or '')}"
+            + await _next_prompt(session, following)
         )
     return reply
 

@@ -1,0 +1,8 @@
+{% extends "ctv/base.html" %}
+{% block body %}
+<div class="k-head"><div><h1>Khách hàng</h1><p>Người đã mở bot của bạn</p></div></div>
+<section class="k-panel">{% if rows %}<table class="k-tbl few"><thead><tr><th>Khách</th><th class="r">Đơn</th><th class="r">Đã mua</th><th class="r">Số dư ví</th><th class="acts-td r"></th></tr></thead><tbody>
+{% for x in rows %}<tr><td><b>{{ x.name }}</b><small>{% if x.u.telegram_username %}@{{ x.u.telegram_username }} · {% endif %}{{ x.u.telegram_user_id }}</small></td><td class="r" data-l="Đơn"><span class="num">{{ x.orders }}</span></td><td class="r" data-l="Đã mua"><span class="num">{{ x.spent|vnd }}</span></td><td class="r" data-l="Số dư ví"><b class="num">{{ x.wallet|vnd }}</b></td>
+<td class="acts-td r"><div class="acts"><a class="btn" href="/partner/customers/{{ x.u.id }}">Mở</a></div></td></tr>{% endfor %}</tbody></table>
+{% else %}<div class="k-empty">{{ I('users') }}<b>Chưa có khách</b><span>Khách bấm /start ở bot của bạn sẽ hiện ở đây.</span></div>{% endif %}</section>
+{% endblock %}

@@ -16,13 +16,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.bot.handlers import router as telegram_handlers
 from app.bot.i18n import t
+from app.bot.partner_link import router as partner_link_router
 from app.bot.rate_limit import TelegramRateLimitMiddleware
 from app.core.security import decrypt_secret
 from app.db.session import get_session
 from app.models.bot_config import BotConfiguration
 from app.models.order import OrderStatus
 from app.models.organization import BotInstance, PaymentAccount, PaymentAccountCurrency
-from app.models.payment import PaymentEvent, PaymentProviderCode
+from app.models.payment import PaymentEvent, PaymentMatchStatus, PaymentProviderCode
 from app.models.user import User
 from app.services.bot_home import language_for
 from app.services.payments import get_payment_configuration, process_provider_transaction
@@ -34,6 +35,7 @@ telegram_dispatcher = Dispatcher()
 telegram_rate_limiter = TelegramRateLimitMiddleware()
 telegram_dispatcher.message.outer_middleware(telegram_rate_limiter)
 telegram_dispatcher.callback_query.outer_middleware(telegram_rate_limiter)
+telegram_dispatcher.include_router(partner_link_router)  # trước: nhận /start lk_…
 telegram_dispatcher.include_router(telegram_handlers)
 logger = logging.getLogger(__name__)
 
@@ -184,7 +186,11 @@ async def _receive_sieuthicode_webhook(
                 continue
             attempt = event.payment_attempt if event is not None else None
             order = attempt.order if attempt is not None else None
-            if order is not None and order.status == OrderStatus.PAID_OUT_OF_STOCK:
+            if (
+                order is not None
+                and event.match_status == PaymentMatchStatus.MATCHED  # chuyển lần nữa: chưa cộng ví
+                and order.status == OrderStatus.PAID_OUT_OF_STOCK
+            ):
                 user = await session.get(User, order.user_id)
                 bot_configuration = await session.scalar(
                     select(BotConfiguration).where(

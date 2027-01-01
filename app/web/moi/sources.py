@@ -19,6 +19,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app import ext
 from app.core.security import encrypt_secret
 from app.db.session import get_session
 from app.models.audit import AuditLog
@@ -31,6 +32,7 @@ from app.models.supplier import (
     SupplierProduct,
 )
 from app.services.admin_overview import low_balance_of, supplier_balance_state
+from app.services.safe_http import check_url
 from app.services.supplier_api import SupplierAPIError
 from app.services.supplier_orders import active_supplier_product, supplier_client
 from app.services.tenancy import get_or_create_default_store
@@ -42,6 +44,10 @@ from app.web.moi.orders import go
 Session = Annotated[AsyncSession, Depends(get_session)]
 
 SLUG = {code: slug for slug, (code, _, _) in old.PROVIDERS.items()}
+# dịch vụ riêng tìm nguồn theo kiểu: mỗi kiểu chỉ một nguồn
+SINGLE = {k.code for k in ext.kinds().values() if k.single}
+DEFAULT_URL = {k.code: k.base_url for k in ext.kinds().values() if k.base_url}
+NEED_URL = "Nhập địa chỉ API của nguồn, dạng https://tên-miền/api/v1"
 STATE_PILL = {
     "ok": ("ok", "Kết nối tốt"),
     "low": ("ok", "Kết nối tốt"),
@@ -59,14 +65,14 @@ BUY_STATUS = {
 CATALOG_FILTER = {"chua": "Chưa liên kết", "da": "Đã liên kết", "con": "Còn hàng"}
 
 
-def clean_base_url(value: str) -> str:
-    """Địa chỉ API của nguồn. Chỉ nhận https://tên-miền/…
+def clean_base_url(value: str) -> str | None:
+    """Rỗng = dùng địa chỉ viết sẵn trong code. Chỉ nhận https://tên-miền/…
 
     Khoá API được gửi tới địa chỉ này nên chỉ nhận https, không kèm tài khoản hay tham số.
     """
     value = value.strip().rstrip("/")
     if not value:
-        raise ValueError("Nhập địa chỉ nguồn, dạng https://tên-miền/…")
+        return None
     parts = urlsplit(value)
     if (
         len(value) > 255
@@ -123,7 +129,7 @@ async def get_conn(session: AsyncSession, connection_id: uuid.UUID) -> SupplierC
     conn = await session.get(SupplierConnection, connection_id)
     store = await get_or_create_default_store(session)
     # hàm web cũ tìm nguồn theo mã nhà cung cấp trong cửa hàng chính: chỉ mở đúng nguồn đó
-    if conn is None or conn.provider_code not in SLUG or conn.store_id != store.id:
+    if conn is None or conn.provider_code not in SLUG or conn.store_id != store.id or conn.partner_id:
         raise HTTPException(404, "Không tìm thấy nguồn")
     old.PINNED_CONNECTION.set(conn.id)  # hàm web cũ gọi sau trong request này dùng đúng nguồn này
     return conn
@@ -136,7 +142,9 @@ async def sources_page(request: Request, identity: Owner, session: Session):
     conns = list(
         await session.scalars(
             select(SupplierConnection)
-            .where(SupplierConnection.store_id == store.id)
+            .where(
+                SupplierConnection.store_id == store.id, SupplierConnection.partner_id.is_(None)
+            )
             .order_by(SupplierConnection.display_name)
         )
     )
@@ -150,7 +158,10 @@ async def sources_page(request: Request, identity: Owner, session: Session):
         (
             await session.execute(
                 select(SupplierOrder.supplier_id, func.count(SupplierOrder.id))
-                .where(SupplierOrder.status == SupplierOrderStatus.REVIEW)
+                .where(
+                    SupplierOrder.status == SupplierOrderStatus.REVIEW,
+                    SupplierOrder.supplier_id.in_([c.id for c in conns]),
+                )
                 .group_by(SupplierOrder.supplier_id)
             )
         ).all()
@@ -186,9 +197,11 @@ async def sources_page(request: Request, identity: Owner, session: Session):
         n_empty=empty,
         n_low=low,
         n_errors=sum(errors.values()),
+        DEFAULT_URL=DEFAULT_URL,
         kinds=[
             (code, name)
             for code, name, _ in old.PROVIDERS.values()
+            if code not in SINGLE or all(c.provider_code != code for c in conns)
         ],
     )
 
@@ -198,16 +211,27 @@ async def probe(code: str, key: str, base_url: str | None) -> int:
         return await client.balance()
 
 
+def source_url(kind: str, value: str) -> str | None:
+    """Kiểu API không có địa chỉ sẵn: bắt buộc nhập, và phải là địa chỉ mà client chịu gọi."""
+    url = clean_base_url(value)
+    if kind in DEFAULT_URL:
+        return url
+    if url is None:
+        raise ValueError(NEED_URL)
+    return check_url(url)
+
+
 def check_new_source(kind: str, key: str, base_url: str) -> tuple[str, str, str | None]:
     """Kiểm tra dữ liệu Thêm nguồn; sai thì ValueError với câu báo cho người dùng."""
     found = next((v for v in old.PROVIDERS.values() if v[0] == kind), None)
     if found is None:
         raise ValueError("Kiểu API không có sẵn")
     key = key.strip()
-    if not key.startswith(found[2]) or not 8 <= len(key) <= 256:
+    if not key.startswith(found[2]) or not 20 <= len(key) <= 256:
         need = f" (phải bắt đầu bằng {found[2]})" if found[2] else ""
         raise ValueError(f"Khoá API không đúng định dạng{need}")
-    return kind, key, clean_base_url(base_url)
+    url = source_url(kind, base_url)
+    return kind, key, url
 
 
 @router.post("/nguon-api/kiem-tra")
@@ -238,12 +262,14 @@ async def add_source(
     store = await get_or_create_default_store(session)
     try:
         code, key, url = check_new_source(kind, api_key, base_url)
-        if code == "KIEU_OTP" and await session.scalar(
+        if code in SINGLE and await session.scalar(
             select(SupplierConnection.id).where(
-                SupplierConnection.store_id == store.id, SupplierConnection.provider_code == code
+                SupplierConnection.store_id == store.id,
+                SupplierConnection.provider_code == code,
+                SupplierConnection.partner_id.is_(None),
             )
         ):
-            raise ValueError("Kiểu OTP chỉ có một nguồn; sửa nguồn đang có thay vì thêm")
+            raise ValueError("Kiểu API này chỉ có một nguồn; sửa nguồn đang có thay vì thêm")
         balance = await probe(code, key, url)  # chỉ lưu nguồn đã kết nối được
     except (ValueError, SupplierAPIError, httpx.HTTPError) as exc:
         return go(with_msg(f"{P}/nguon-api", "loi", str(exc) or "Không kết nối được"))
@@ -299,6 +325,7 @@ async def _detail(request, identity, session, connection_id, tab, **extra):
 
 @router.get("/nguon-api/{connection_id}")
 async def linked_tab(connection_id: uuid.UUID, request: Request, identity: Owner, session: Session):
+    await get_conn(session, connection_id)
     rows = (
         await session.execute(
             select(SupplierProduct, Product, Category)
@@ -318,6 +345,7 @@ async def linked_tab(connection_id: uuid.UUID, request: Request, identity: Owner
         ).all()
     )
     linked = []
+    conn = await get_conn(session, connection_id)
     for m, p, c in rows:
         many = n_src.get(p.id, 1) > 1
         using = await active_supplier_product(session, p.id) if many else None
@@ -327,10 +355,12 @@ async def linked_tab(connection_id: uuid.UUID, request: Request, identity: Owner
             "c": c,
             "lai": p.price_vnd - m.supplier_price_vnd,
             "manual": p.product_type != ProductType.AUTO_STOCK,
+            # món giao tay còn bật Tự mua thì có nút tắt, để đổi được sang giao tự động
+            "service": ext.service_item(conn.provider_code, m.external_product_id) is not None
+            or not ext.kind(conn.provider_code).stock,
             "n_src": n_src.get(p.id, 1),
             "using": bool(using and using.id == m.id),
         })
-    conn = await get_conn(session, connection_id)
     taken = {x["m"].external_product_id for x in linked}
     choices = [  # món còn trống của cùng nguồn để Đổi liên kết
         {"id": str(r.get("id")), "name": r.get("name"), "price": int(r.get("price") or 0),
@@ -340,7 +370,7 @@ async def linked_tab(connection_id: uuid.UUID, request: Request, identity: Owner
     ]
     return await _detail(
         request, identity, session, connection_id, "lien-ket", linked=linked, choices=choices,
-        can_relink=conn.provider_code != "KIEU_OTP",
+        can_relink=ext.kind(conn.provider_code).linkable,
     )
 
 
@@ -395,11 +425,13 @@ async def catalog_tab(
                 Product.partner_id.is_(None),
                 Product.status != ProductStatus.ARCHIVED,
                 Product.product_type.in_([ProductType.AUTO_STOCK, ProductType.MANUAL_SERVICE]),
+                *ext.not_stock_kinds(Product.id),
             )
             .order_by(Product.name)
         )
         if p.id not in sources_of
-        or p.product_type == ProductType.AUTO_STOCK
+        or (p.product_type == ProductType.AUTO_STOCK
+            and ext.kind(conn.provider_code).stock)
     ]
     categories = list(
         await session.scalars(
@@ -426,12 +458,13 @@ async def catalog_tab(
         products=products,
         n_sources={p.id: len(sources_of.get(p.id, ())) for p in products},
         categories=categories,
-        can_link=conn.provider_code != "KIEU_OTP",
+        can_link=ext.kind(conn.provider_code).linkable,
     )
 
 
 @router.get("/nguon-api/{connection_id}/don")
 async def orders_tab(connection_id: uuid.UUID, request: Request, identity: Owner, session: Session):
+    await get_conn(session, connection_id)
     rows = (
         await session.execute(
             select(SupplierOrder, Order.order_code, SupplierProduct.external_name)
@@ -455,16 +488,20 @@ async def connection_tab(
 ):
     conn = await get_conn(session, connection_id)
     ipv4, ipv6, ip_checked = await old.public_egress_ip()
+    panel = ext.kind(conn.provider_code).panel
+    extra = await panel(conn) if panel and conn.api_key_encrypted else None
     return await _detail(
         request,
         identity,
         session,
         connection_id,
         "ket-noi",
+        default_url=DEFAULT_URL.get(conn.provider_code, ""),
         low_balance=low_balance_of(conn),
         ipv4=ipv4,
         ipv6=ipv6,
         ip_checked=ip_checked,
+        extra=extra,
     )
 
 
@@ -479,6 +516,7 @@ async def sync(connection_id: uuid.UUID, identity: Checked, session: Session):
 
 
 async def _mapping(session, connection_id, mapping_id) -> SupplierProduct:
+    await get_conn(session, connection_id)  # chỉ nguồn của chủ shop
     mapping = await session.get(SupplierProduct, mapping_id)
     if mapping is None or mapping.supplier_id != connection_id:
         raise HTTPException(404, "Không tìm thấy liên kết")
@@ -555,6 +593,7 @@ async def quick_create(
     category_id: Annotated[uuid.UUID, Form()],
     markup_vnd: Annotated[int, Form(ge=0, le=1_000_000_000)],
     warranty_days: Annotated[int, Form(ge=0)] = 0,
+    warranty_hours: Annotated[int, Form(ge=0, le=999)] = 0,
     auto_price: Annotated[bool, Form()] = False,
     notify_on_restock: Annotated[bool, Form()] = False,
     description: Annotated[str | None, Form(max_length=5000)] = None,
@@ -570,6 +609,7 @@ async def quick_create(
             category_id=category_id,
             markup_vnd=markup_vnd,
             warranty_days=warranty_days,
+            warranty_hours=warranty_hours,
             # mô tả từ ô trong popup (đã điền sẵn mô tả nguồn); không gửi ô thì lấy của nguồn
             description=description.strip() if description is not None else next(
                 (str(r.get("description") or "").strip()[:5000]
@@ -618,7 +658,7 @@ async def save_connection(
         )
         conn.low_balance_vnd = limit
     try:
-        url = clean_base_url(base_url)
+        url = source_url(conn.provider_code, base_url)
     except ValueError as exc:
         return go(with_msg(back, "loi", exc))
     if not name:

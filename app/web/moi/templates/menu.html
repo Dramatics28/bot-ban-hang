@@ -3,6 +3,7 @@
 {% block body %}
 <div class="k-head"><div><h1>Menu</h1><p>Các mục không có ở thanh dưới</p></div></div>
 <div class="k-menu">
+  {% if ext_nav() %}<div><h2>Bán hàng</h2><nav>{% for n in ext_nav() %}{{ row(P ~ n.path, n.icon, n.title, n.note) }}{% endfor %}</nav></div>{% endif %}
   <div><h2>Khác</h2><nav>
     {{ row(P ~ '/khach-hang', 'users', 'Khách hàng', customers ~ ' khách') }}
     {{ row(P ~ '/api', 'key', 'Quản lý API', 'Người dùng API · key · tài liệu') }}

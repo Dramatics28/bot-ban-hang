@@ -24,7 +24,7 @@ from app.models.supplier import (
 )
 from app.models.user import User
 from app.services import supplier_orders
-from app.services.supplier_api import CustomApiClient
+from app.services.shop_client import CustomApiClient
 from app.web import suppliers
 from app.web.moi import sources
 
@@ -42,6 +42,7 @@ async def test_add_source_import_product_and_buy(maker, monkeypatch, in_stock): 
         if path == "/products":
             return httpx.Response(200, json={"products": [
                 {"id": "m1", "name": "Gói A 1 tháng", "price_vnd": 20_000, "stock": 5}]})
+        assert request.headers["x-expected-price"] == "20000"
         bought.append(json.loads(request.content))
         if not in_stock:
             return httpx.Response(409, json={"error": {"code": "out_of_stock"}})
@@ -71,7 +72,7 @@ async def test_add_source_import_product_and_buy(maker, monkeypatch, in_stock): 
     async with client() as c:
         csrf = csrf_of((await c.get("/admin-moi/nguon-api")).text)
         added = await c.post("/admin-moi/nguon-api/them", data={
-            "csrf": csrf, "display_name": "Nguồn A", "kind": "CUSTOM", "api_key": "khoa-thu-1234",
+            "csrf": csrf, "display_name": "Nguồn A", "kind": "CUSTOM", "api_key": "khoa-thu-1234567890abcd",
             "base_url": URL})
         assert added.status_code == 303 and "ok=" in added.headers["location"], added.headers
         async with maker() as s:

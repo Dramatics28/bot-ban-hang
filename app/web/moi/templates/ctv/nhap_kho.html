@@ -1,0 +1,9 @@
+{% extends "ctv/base.html" %}
+{% block body %}
+<div class="k-head"><div><a class="k-back" href="/partner/inventory">{{ I('right', 'ico sm') }}Kho hàng</a><h1>Nhập kho</h1><p>{{ p.name }} · còn {{ available }}</p></div></div>
+{% if linked %}<div class="k-note">{{ I('plug', 'ico sm') }}<span>Sản phẩm này đang tự lấy hàng từ API, không cần nhập kho.</span></div>
+{% else %}<form class="ctv-hep" method="post" action="/partner/products/{{ p.id }}/inventory">{{ hidden() }}<section class="k-panel"><div class="k-pb k-form">
+  <div class="k-field"><label for="n-gia">Giá nhập mỗi món (đ)</label><input class="k-in" id="n-gia" type="number" data-tien name="cost_vnd" min="0" max="1000000000" value="{{ p.cost_price_vnd }}" required></div>
+  <div class="k-field"><label for="n-ds">Hàng để giao</label><textarea class="k-in" id="n-ds" name="payloads" rows="12" required autocapitalize="none" spellcheck="false"></textarea><span class="hint">Mỗi dòng là một tài khoản hoặc mã. Khách đang bật nhận tin sẽ được bot báo có hàng.</span></div>
+  <button class="btn primary" type="submit">Nhập kho</button></div></section></form>{% endif %}
+{% endblock %}

@@ -17,3 +17,7 @@ __pycache__/
 backups/
 *.pem
 *.key
+# phần riêng của từng shop (nguồn hàng, địa chỉ, trang riêng): không bao giờ đưa lên
+/app/rieng
+/app/rieng/
+/.can-rieng

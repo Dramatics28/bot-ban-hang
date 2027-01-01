@@ -2,7 +2,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import Select, func, or_, select
+from sqlalchemy import Select, func, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -14,6 +14,7 @@ from app.models.catalog import (
     ProductStatus,
     ProductType,
 )
+from app.models.organization import BotHiddenProduct
 from app.models.supplier import SupplierConnection, SupplierProduct
 from app.models.order import Order, OrderItem, OrderStatus
 
@@ -73,6 +74,23 @@ def _partner_filter(column, partner_id: uuid.UUID | None):
     return column == partner_id if partner_id is not None else column.is_(None)
 
 
+def shown_on_bot(bot_id: uuid.UUID | None):
+    """Điều kiện: sản phẩm không bị ẩn ở bot này (None = không lọc theo bot)."""
+    if bot_id is None:
+        return true()
+    return Product.id.not_in(
+        select(BotHiddenProduct.product_id).where(BotHiddenProduct.bot_instance_id == bot_id)
+    )
+
+
+async def is_hidden_on_bot(
+    session: AsyncSession, product_id: uuid.UUID, bot_id: uuid.UUID | None
+) -> bool:
+    return bot_id is not None and (
+        await session.get(BotHiddenProduct, (bot_id, product_id)) is not None
+    )
+
+
 async def list_categories(
     session: AsyncSession, partner_id: uuid.UUID | None = None
 ) -> list[Category]:
@@ -91,6 +109,7 @@ async def list_products(
     session: AsyncSession,
     category_id: uuid.UUID,
     partner_id: uuid.UUID | None = None,
+    bot_id: uuid.UUID | None = None,
 ) -> list[Product]:
     result = await session.scalars(
         select(Product)
@@ -98,6 +117,7 @@ async def list_products(
         .where(
             Product.category_id == category_id,
             _partner_filter(Product.partner_id, partner_id),
+            shown_on_bot(bot_id),
             Product.status == ProductStatus.ACTIVE,
             Category.is_active.is_(True),
         )
@@ -110,6 +130,7 @@ async def get_active_product(
     session: AsyncSession,
     product_id: uuid.UUID,
     partner_id: uuid.UUID | None = None,
+    bot_id: uuid.UUID | None = None,
 ) -> Product | None:
     return await session.scalar(
         select(Product)
@@ -119,6 +140,7 @@ async def get_active_product(
             Product.id == product_id,
             Product.status == ProductStatus.ACTIVE,
             _partner_filter(Product.partner_id, partner_id),
+            shown_on_bot(bot_id),
             Category.is_active.is_(True),
         )
     )
@@ -223,7 +245,7 @@ async def list_home_product_states(
 
 
 async def list_start_product_states(
-    session: AsyncSession, partner_id: uuid.UUID | None = None
+    session: AsyncSession, partner_id: uuid.UUID | None = None, bot_id: uuid.UUID | None = None
 ) -> list[ProductShopState]:
     """List every product in the account category used as the bot landing catalog."""
     category_id = await session.scalar(
@@ -238,6 +260,7 @@ async def list_start_product_states(
     conditions = [
         Product.status == ProductStatus.ACTIVE,
         _partner_filter(Product.partner_id, partner_id),
+        shown_on_bot(bot_id),
     ]
     # Flagged products ("Hiện ngoài trang chủ bot") show even when the tai-khoan category is off/missing.
     home_clauses = [Product.show_on_shop_home.is_(True)]
@@ -261,12 +284,14 @@ async def list_start_product_states(
 
 
 async def list_category_states(
-    session: AsyncSession, partner_id: uuid.UUID | None = None
+    session: AsyncSession, partner_id: uuid.UUID | None = None, bot_id: uuid.UUID | None = None
 ) -> list[CategoryShopState]:
     states = []
     for category in await list_categories(session, partner_id):
-        products = await list_products(session, category.id, partner_id)
+        products = await list_products(session, category.id, partner_id, bot_id)
         if not products:
+            if bot_id is not None and await list_products(session, category.id, partner_id):
+                continue  # mọi sản phẩm của danh mục đều ẩn ở bot này: bỏ luôn nút danh mục
             states.append(CategoryShopState(category, "out"))
             continue
         product_states = [await product_shop_state(session, product) for product in products]

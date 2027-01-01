@@ -7,7 +7,14 @@ from sqlalchemy import select
 from test_admin_moi import client, csrf_of, maker  # noqa: F401
 
 from app.core.security import encrypt_secret
-from app.models.catalog import Category, InventoryItem, InventoryStatus, Product, ProductStatus, ProductType
+from app.models.catalog import (
+    Category,
+    InventoryItem,
+    InventoryStatus,
+    Product,
+    ProductStatus,
+    ProductType,
+)
 from app.models.organization import AdminAccount, BotApprovalStatus, BotInstance, Partner
 from app.models.supplier import SupplierConnection, SupplierProduct
 from app.services.tenancy import get_or_create_default_store

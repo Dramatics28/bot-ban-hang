@@ -16,10 +16,11 @@ from zoneinfo import ZoneInfo
 
 from fastapi import Depends, Form, HTTPException, Request, status
 from fastapi.responses import HTMLResponse
-from jinja2 import Environment, FileSystemLoader, select_autoescape
+from jinja2 import ChoiceLoader, Environment, FileSystemLoader, select_autoescape
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import ext
 from app.core.config import get_settings
 from app.models.organization import AdminRole, AdminUiPref, BotApprovalStatus, BotInstance
 from app.models.supplier import SupplierConnection
@@ -35,7 +36,9 @@ from app.services.tenancy import get_or_create_default_store
 
 P = "/admin-moi"
 HERE = Path(__file__).parent
-STATIC = HERE / "static"
+# trang riêng của shop (nếu có) để templates/ và static/ ở app/rieng/web
+WEB_DIRS = [HERE] + ([HERE.parents[1] / "rieng" / "web"] if ext.private_package() else [])
+STATICS = [d / "static" for d in WEB_DIRS]
 VN = ZoneInfo("Asia/Ho_Chi_Minh")
 HEARTBEAT_FRESH = timedelta(seconds=75)  # như Tổng quan web cũ: cron chạy bot mỗi phút
 
@@ -78,18 +81,18 @@ def dt(moment: datetime | None, fmt: str = "%d/%m/%Y · %H:%M") -> str:
 
 
 ENV = Environment(
-    loader=FileSystemLoader(HERE / "templates"),
+    loader=ChoiceLoader([FileSystemLoader(d / "templates") for d in WEB_DIRS]),
     autoescape=select_autoescape(["html"]),
     trim_blocks=True,
     lstrip_blocks=True,
 )
 ENV.filters.update(vnd=vnd, kk=kk, dt=dt, q=lambda v: quote(str(v or ""), safe=""))
-ENV.globals.update(P=P)
+ENV.globals.update(P=P, ext_nav=ext.nav, otp_label=ext.otp_label, type_label=ext.type_label)
 
 
 def _asset_version() -> str:
     digest = hashlib.sha1()
-    for path in sorted(STATIC.rglob("*")):
+    for path in sorted(p for static in STATICS for p in static.rglob("*")):
         if path.is_file():
             digest.update(f"{path.name}{path.stat().st_mtime_ns}".encode())
     return digest.hexdigest()[:10]
@@ -215,6 +218,8 @@ SEVERITY_TONE = {"ERROR": "bad", "WARNING": "warn", "SUCCESS": "ok", "INFO": "ok
 def notification_href(item) -> str:
     if item.entity_type == "order" and item.entity_id:
         return f"{P}/don-hang/{item.entity_id}"
+    if item.entity_type == "payment_attempt":
+        return f"{P}/tai-chinh?loc=can-doi-soat"
     if item.entity_type == "supplier_connection" and item.entity_id:
         return f"{P}/nguon-api/{item.entity_id}"
     return ""
@@ -242,7 +247,9 @@ async def shell_data(request: Request, session: AsyncSession, identity: SessionI
         bot_head = ("ok", "Bot đang chạy")
     else:
         bot_head = ("idle", "Bot chưa chạy")
-    sources = list(await session.scalars(select(SupplierConnection)))
+    sources = list(await session.scalars(
+        select(SupplierConnection).where(SupplierConnection.partner_id.is_(None))
+    ))
     empty = sum(
         supplier_balance_state(c, now).key == "low" and (c.balance_vnd or 0) <= 0 for c in sources
     )

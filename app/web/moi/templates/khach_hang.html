@@ -3,7 +3,7 @@
 <div class="k-head"><div><h1>Khách hàng</h1><p>{{ all_count }} khách Telegram{% if q or loc %} · {{ total }} khớp bộ lọc{% endif %}</p></div>
   <div class="acts"><a class="btn" href="{{ P }}/thong-bao/gui-khach">Gửi thông báo</a></div></div>
 <form class="k-tool" method="get" action="{{ P }}/khach-hang" role="search">
-  <label class="input">{{ I('search', 'ico sm') }}<input name="q" value="{{ q }}" placeholder="Tên, username hoặc ID Telegram" aria-label="Tìm khách"></label>
+  <label class="input">{{ I('search', 'ico sm') }}<input type="search" enterkeyhint="search" autocomplete="off" autocapitalize="none" spellcheck="false" name="q" value="{{ q }}" placeholder="Tên, @tên hoặc ID Telegram" aria-label="Tìm khách"></label>
   <select name="loc" aria-label="Lọc khách" onchange="this.form.submit()"><option value="">Tất cả</option>{% for key, label in FILTERS.items() %}<option value="{{ key }}"{% if loc == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
 </form>
 <section class="k-panel">

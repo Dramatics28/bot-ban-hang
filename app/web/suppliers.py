@@ -14,6 +14,7 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import ext
 from app.core.security import decrypt_secret, encrypt_secret
 from app.db.session import get_session
 from app.models.audit import AuditLog
@@ -32,12 +33,12 @@ from app.models.supplier import (
     SupplierProduct,
     SupplierOrderStatus,
 )
+from app.services.supplier_api import SupplierAPIError
 from app.services.catalog import get_stock_count
 from app.services.notifications import (
     announce_new_product_if_ready,
     queue_stock_added_notifications,
 )
-from app.services.supplier_api import SupplierAPIError
 from app.services.supplier_orders import (
     apply_supplier_snapshot,
     reprice_from_sources,
@@ -46,20 +47,9 @@ from app.services.supplier_orders import (
 from app.services.tenancy import get_or_create_default_store
 
 
-OTP_SLUG = "kieu_otp"
-PROVIDERS = {
-    # Slug must equal provider_code.lower(): admin pages build ?provider= links that way.
-    "custom": ("CUSTOM", "Shop cùng phần mềm / API tùy chỉnh", ""),
-    "kieu_a": ("KIEU_A", "Kiểu A", ""),
-    "kieu_b": ("KIEU_B", "Kiểu B", ""),
-    "kieu_c": ("KIEU_C", "Kiểu C", ""),
-    "kieu_d": ("KIEU_D", "Kiểu D", ""),
-    "kieu_e": ("KIEU_E", "Kiểu E", ""),
-    "kieu_f": ("KIEU_F", "Kiểu F", ""),
-    "kieu_g": ("KIEU_G", "Kiểu G", ""),
-    # chỉ thuê số cho sản phẩm có mã dịch vụ OTP: không liên kết, không tạo hàng trong kho
-    OTP_SLUG: ("KIEU_OTP", "Kiểu OTP (thuê số)", ""),
-}
+# slug → (mã, tên, đầu khoá). Slug = mã viết thường: trang quản trị tạo link ?provider= theo đó.
+PROVIDERS = {k.code.lower(): (k.code, k.name, k.key_prefix) for k in ext.kinds().values()}
+DEFAULT_SLUG = next(iter(PROVIDERS))
 _egress_cache: tuple[float, str, str, str] | None = None
 
 
@@ -102,17 +92,26 @@ def provider_details(slug: str) -> tuple[str, str, str]:
     return details
 
 
+def _linkable_kind(slug: str) -> ext.SourceKind:
+    code, name, _ = provider_details(slug)
+    kind = ext.kind(code)
+    if not kind.linkable:
+        raise HTTPException(400, f"{name} chỉ phục vụ dịch vụ riêng, không liên kết sản phẩm")
+    return kind
+
+
 # Web mới (/admin-moi) gọi lại các hàm theo kiểu nguồn ở đây; khi có nhiều nguồn cùng kiểu nó ghim
 # đúng nguồn đang mở. Không ghim: lấy nguồn cùng kiểu tạo sớm nhất như trước.
 PINNED_CONNECTION: ContextVar[uuid.UUID | None] = ContextVar("pinned_connection", default=None)
 
 
-async def _connection(session: AsyncSession, provider_slug: str = "custom") -> SupplierConnection | None:
+async def _connection(session: AsyncSession, provider_slug: str = DEFAULT_SLUG) -> SupplierConnection | None:
     provider_code, _, _ = provider_details(provider_slug)
     store = await get_or_create_default_store(session)
     query = select(SupplierConnection).where(
         SupplierConnection.store_id == store.id,
         SupplierConnection.provider_code == provider_code,
+        SupplierConnection.partner_id.is_(None),  # nguồn riêng của CTV không bao giờ lẫn vào đây
     )
     if pinned := PINNED_CONNECTION.get():
         query = query.where(SupplierConnection.id == pinned)
@@ -125,7 +124,7 @@ async def _mapping_connection(
     supplier = await session.get(SupplierConnection, mapping.supplier_id) if mapping else None
     slug = next(
         (slug for slug, details in PROVIDERS.items() if supplier and details[0] == supplier.provider_code),
-        "custom",
+        DEFAULT_SLUG,
     )
     return await _connection(session, slug), slug
 
@@ -176,6 +175,7 @@ async def _detach_mapping(session: AsyncSession, mapping: SupplierProduct) -> No
         # supplier_orders point here (FK RESTRICT): keep the row for reconciliation, detach it.
         mapping.product_id = None
         mapping.is_enabled = False
+        mapping.own_markup_vnd = None
     else:
         await session.delete(mapping)
     await session.flush()
@@ -201,7 +201,7 @@ async def save_connection(
         session.add(connection)
     key = api_key.strip()
     if key:
-        if not key.startswith(key_prefix) or len(key) < 8 or len(key) > 256:
+        if not key.startswith(key_prefix) or len(key) < 20 or len(key) > 256:
             raise HTTPException(400, "API key không đúng định dạng")
         connection.api_key_encrypted = encrypt_secret(key)
     if is_enabled and not connection.api_key_encrypted:
@@ -278,8 +278,7 @@ async def link_supplier_product(
     add_source: Annotated[bool, Form()] = False,  # web mới: thêm nguồn cho SP đã có nguồn khác
 ) -> RedirectResponse:
     provider_details(provider_slug)
-    if provider_slug == OTP_SLUG:
-        raise HTTPException(400, "Nguồn Kiểu OTP chỉ dùng để thuê số, không liên kết kho")
+    kind = _linkable_kind(provider_slug)
     connection = await _connection(session, provider_slug)
     if connection is None or not connection.catalog_snapshot:
         raise HTTPException(400, "Chưa có danh sách sản phẩm nguồn")
@@ -288,6 +287,8 @@ async def link_supplier_product(
         raise HTTPException(400, "Sản phẩm cửa hàng không hợp lệ")
     if product.product_type not in (ProductType.AUTO_STOCK, ProductType.MANUAL_SERVICE):
         raise HTTPException(400, "Chỉ liên kết sản phẩm giao từ kho hoặc Order dịch vụ")
+    if await ext.stock_kind_for(session, product.id):
+        raise HTTPException(400, "Sản phẩm này có kho riêng, không lấy từ nguồn API")
     remote = next(
         (row for row in connection.catalog_snapshot or [] if str(row.get("id")) == external_product_id),
         None,
@@ -299,9 +300,16 @@ async def link_supplier_product(
     )
     if others and not add_source:
         raise HTTPException(400, "Sản phẩm đã được liên kết")
-    if others and product.product_type != ProductType.AUTO_STOCK:
+    if others and (
+        product.product_type != ProductType.AUTO_STOCK
+        or not kind.stock
+        or ext.service_item(kind.code, external_product_id) is not None
+    ):
         raise HTTPException(400, "Chỉ hàng giao tự động mới lấy được từ nhiều nguồn")
-    # cùng một nguồn được nhiều món: bot tự nhảy món kế tiếp
+    # cùng một nguồn được nhiều món (vd nhiều gói cùng loại): bot tự nhảy món kế tiếp
+    special = ext.service_item(kind.code, external_product_id)  # món dịch vụ: giá tự đặt
+    if special and product.product_type != ProductType.MANUAL_SERVICE:
+        raise HTTPException(400, f"{special.item_name} chỉ liên kết với sản phẩm “Order dịch vụ”")
     mapping = await _free_mapping(session, connection.id, external_product_id)
     mapping.product_id = product_id
     mapping.external_name = str(remote["name"])
@@ -312,23 +320,23 @@ async def link_supplier_product(
     mapping.markup_value = max(0, product.price_vnd - int(remote["price"]))
     mapping.pricing_mode = (
         SupplierPricingMode.FIXED
-        if mapping.markup_value > 0
+        if mapping.markup_value > 0 and not special
         else SupplierPricingMode.MANUAL
     )
-    mapping.notify_on_restock = True
+    mapping.notify_on_restock = not special  # tồn của món dịch vụ chỉ cho biết nguồn có nhận đơn
     mapping.last_restock_notified_at = None
     mapping.checked_at = datetime.now(UTC)
-    # đã liên kết thì bật tự mua luôn
+    # Đã liên kết thì bật tự mua luôn (món dịch vụ: để ensure_supplier_funds kiểm ví nguồn)
     why_off = await auto_buy_blocker(session, product, connection)
-    mapping.is_enabled = why_off is None
+    mapping.is_enabled = special is not None or why_off is None
     mapping.priority = max((m.priority for m in others), default=0) + 1  # nguồn mới xếp cuối
     if others:  # thêm nguồn: cùng cách tính giá với nguồn đang có
         mapping.pricing_mode = others[0].pricing_mode
         mapping.markup_value = others[0].markup_value
         mapping.notify_on_restock = others[0].notify_on_restock
     await session.flush()
-    # giá nhập theo nguồn ngay khi liên kết, kể cả nguồn đầu tiên
-    await reprice_from_sources(session, product, mapping)
+    if not special:  # giá nhập theo nguồn ngay khi liên kết, kể cả nguồn đầu tiên
+        await reprice_from_sources(session, product, mapping)
     session.add(
         AuditLog(
             actor=admin,
@@ -355,14 +363,14 @@ async def import_supplier_product(
     category_id: Annotated[uuid.UUID, Form()],
     markup_vnd: Annotated[int, Form(ge=0, le=1_000_000_000)],
     warranty_days: Annotated[int, Form(ge=0)] = 0,
+    warranty_hours: Annotated[int, Form(ge=0, le=999)] = 0,
     description: Annotated[str, Form(max_length=5000)] = "",
     post_purchase_note: Annotated[str, Form(max_length=2000)] = "",
     auto_price: Annotated[bool, Form()] = False,
     notify_on_restock: Annotated[bool, Form()] = False,
 ) -> RedirectResponse:
     provider_details(provider_slug)
-    if provider_slug == OTP_SLUG:
-        raise HTTPException(400, "Nguồn Kiểu OTP chỉ dùng để thuê số, không liên kết kho")
+    kind = _linkable_kind(provider_slug)
     connection = await _connection(session, provider_slug)
     if connection is None or not connection.catalog_snapshot:
         raise HTTPException(400, "Chưa có danh sách sản phẩm nguồn")
@@ -383,10 +391,13 @@ async def import_supplier_product(
     price_vnd = int(remote["price"]) + markup_vnd
     mapping = await _free_mapping(session, connection.id, external_product_id)
     name = str(remote["name"]).strip()
+    name = kind.product_name(name)
+    special = ext.service_item(kind.code, external_product_id) is not None
+    as_service = special or not kind.stock  # nguồn chỉ phục vụ dịch vụ: bán dạng Order dịch vụ
     product = Product(
         store_id=connection.store_id,
         category_id=category.id,
-        product_type=ProductType.AUTO_STOCK,
+        product_type=ProductType.MANUAL_SERVICE if as_service else ProductType.AUTO_STOCK,
         name=name,
         description=description.strip(),
         post_purchase_note=post_purchase_note.strip(),
@@ -396,6 +407,7 @@ async def import_supplier_product(
         price_vnd=price_vnd,
         cost_price_vnd=int(remote["price"]),
         warranty_days=warranty_days,
+        warranty_hours=warranty_hours,
         status=ProductStatus.DRAFT,
         is_available=True,
     )
@@ -405,15 +417,16 @@ async def import_supplier_product(
     mapping.external_name = str(remote["name"])
     mapping.supplier_price_vnd = int(remote["price"])
     mapping.supplier_stock = int(remote["stock"])
+    # Món dịch vụ: giá tự đặt, không chạy theo giá nguồn.
     mapping.pricing_mode = (
-        SupplierPricingMode.FIXED if auto_price else SupplierPricingMode.MANUAL
+        SupplierPricingMode.FIXED if auto_price and not special else SupplierPricingMode.MANUAL
     )
     mapping.markup_value = markup_vnd
-    mapping.notify_on_restock = notify_on_restock
+    mapping.notify_on_restock = notify_on_restock and not special
     mapping.last_restock_notified_at = None
     mapping.checked_at = datetime.now(UTC)
     # lets ensure_supplier_funds check the wallet before a sale; hàng tự giao: bật tự mua luôn
-    mapping.is_enabled = await auto_buy_blocker(session, product, connection) is None
+    mapping.is_enabled = as_service or await auto_buy_blocker(session, product, connection) is None
     mapping.priority = 1
     session.add(
         AuditLog(
@@ -425,6 +438,62 @@ async def import_supplier_product(
     )
     await session.commit()
     return RedirectResponse(f"/admin/products/{product.id}/edit", status_code=303)
+
+
+async def save_service_price(
+    mapping_id: uuid.UUID,
+    admin: str,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    price_vnd: Annotated[int, Form(ge=1, le=1_000_000_000)],
+    bulk_min_qty: Annotated[str, Form(max_length=10)] = "",
+    bulk_price_vnd: Annotated[str, Form(max_length=12)] = "",
+) -> RedirectResponse:
+    """Món dịch vụ: giá tự đặt cho mỗi đơn vị, có thể rẻ hơn khi mua từ N đơn vị."""
+    mapping = await session.get(SupplierProduct, mapping_id)
+    connection, provider_slug = await _mapping_connection(session, mapping)
+    if (
+        connection is None or mapping is None or mapping.supplier_id != connection.id
+        or mapping.product_id is None
+        or (special := ext.service_item(connection.provider_code, mapping.external_product_id))
+        is None
+    ):
+        raise HTTPException(404, "Không tìm thấy liên kết món dịch vụ")
+    product = await session.get(Product, mapping.product_id)
+    if product is None or product.store_id != connection.store_id:
+        raise HTTPException(404, "Không tìm thấy sản phẩm")
+    min_text, bulk_text = bulk_min_qty.strip(), bulk_price_vnd.strip()
+    if bool(min_text) != bool(bulk_text):
+        raise HTTPException(400, f"Giá mua nhiều cần cả số {special.unit} và giá mỗi {special.unit} (hoặc để trống cả hai)")
+    try:
+        bulk_min = int(min_text) if min_text else None
+        bulk_price = int(bulk_text) if bulk_text else None
+    except ValueError:
+        raise HTTPException(400, f"Số {special.unit} và giá phải là số nguyên") from None
+    if bulk_min is not None and not (2 <= bulk_min <= 600 and 1 <= bulk_price <= 1_000_000_000):
+        raise HTTPException(400, f"Mua từ 2 đến 600 {special.unit}, giá mỗi {special.unit} từ 1đ")
+    old = {"price_vnd": product.price_vnd, "bulk_min_qty": mapping.bulk_min_qty,
+           "bulk_price_vnd": mapping.bulk_price_vnd}
+    product.price_vnd = price_vnd
+    mapping.pricing_mode = SupplierPricingMode.MANUAL
+    mapping.markup_value = max(0, price_vnd - mapping.supplier_price_vnd)
+    mapping.bulk_min_qty, mapping.bulk_price_vnd = bulk_min, bulk_price
+    session.add(
+        AuditLog(
+            actor=admin,
+            action="SERVICE_PRICE_UPDATED",
+            entity_type="supplier_product",
+            entity_id=mapping.id,
+            details={"old": old, "price_vnd": price_vnd, "bulk_min_qty": bulk_min,
+                     "bulk_price_vnd": bulk_price},
+        )
+    )
+    await session.commit()
+    return RedirectResponse(
+        f"/admin/suppliers?provider={provider_slug}&notice="
+        + quote(f"Đã lưu giá bán {special.item_name}.")
+        + f"#mapping-{mapping.id}",
+        status_code=303,
+    )
 
 
 async def toggle_supplier_product(
@@ -549,14 +618,23 @@ async def relink_supplier_product(
     if old_connection is None or product is None:
         raise HTTPException(404, "Không tìm thấy sản phẩm")
     supplier_id_text, _, external_id = source.partition(":")
+    special = ext.service_item(old_connection.provider_code, mapping.external_product_id)
     try:
         supplier_id = uuid.UUID(supplier_id_text)
     except ValueError:
         raise HTTPException(400, "Sản phẩm nguồn mới không hợp lệ") from None
     new_connection = await session.get(SupplierConnection, supplier_id)
+    if new_connection is not None:
+        special = special or ext.service_item(new_connection.provider_code, external_id)
+    if special is not None:
+        raise HTTPException(
+            400, f"{special.item_name} không đổi liên kết được; hãy hủy liên kết rồi liên kết lại"
+        )
     if (
         new_connection is None or new_connection.store_id != old_connection.store_id
-        or new_connection.provider_code == "KIEU_OTP" or not new_connection.api_key_encrypted
+        or new_connection.partner_id != old_connection.partner_id
+        or not getattr(ext.kind(new_connection.provider_code), "linkable", True)
+        or not new_connection.api_key_encrypted
     ):
         raise HTTPException(400, "Nguồn mới không hợp lệ")
     remote = next(
@@ -589,6 +667,7 @@ async def relink_supplier_product(
         "priority": mapping.priority,
         "pricing_mode": mapping.pricing_mode,
         "markup_value": mapping.markup_value,
+        "own_markup_vnd": mapping.own_markup_vnd,
         "notify_on_restock": mapping.notify_on_restock,
         "is_enabled": mapping.is_enabled,
     }
@@ -612,6 +691,7 @@ async def relink_supplier_product(
     new_mapping.checked_at = datetime.now(UTC)
     if kept["pricing_mode"] == SupplierPricingMode.FIXED:
         new_mapping.markup_value = kept["markup_value"]
+        new_mapping.own_markup_vnd = kept["own_markup_vnd"]
     else:
         new_mapping.markup_value = max(0, product.price_vnd - price)
     await session.flush()
@@ -631,7 +711,7 @@ async def relink_supplier_product(
     await session.commit()
     new_slug = next(
         (slug for slug, details in PROVIDERS.items() if details[0] == new_connection.provider_code),
-        "custom",
+        DEFAULT_SLUG,
     )
     return RedirectResponse(
         f"/admin/suppliers?provider={new_slug}&notice=" + quote("Đã đổi liên kết sang sản phẩm nguồn mới.")

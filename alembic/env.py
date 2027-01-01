@@ -5,7 +5,7 @@ from sqlalchemy import pool
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from alembic import context
-from app import models  # noqa: F401
+from app import ext, models  # noqa: F401
 from app.core.config import get_settings
 from app.db.base import Base
 
@@ -32,6 +32,7 @@ def do_run_migrations(connection) -> None:
     context.configure(connection=connection, target_metadata=target_metadata, compare_type=True)
     with context.begin_transaction():
         context.run_migrations()
+    ext.create_tables(connection)
 
 
 async def run_async_migrations() -> None:

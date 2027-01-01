@@ -17,7 +17,7 @@
 {% set add_btn %}<a class="btn primary{{ ' dadd' if k == 'd' }}" href="{{ P }}/san-pham-moi">{{ I('plus', 'ico sm') }}Thêm sản phẩm</a>{% endset %}
 {% set head_p %}{{ n_products }} sản phẩm · {{ all_categories|length }} danh mục · {{ n_stock }} hàng trong kho{% endset %}
 {% set tabs %}<a href="{{ P }}/san-pham" aria-current="page">Sản phẩm <small>{{ n_products }}</small></a><a href="{{ P }}/kho">Kho <small>{{ n_stock }}</small></a>{% endset %}
-{% set filters %}<label class="input">{{ I('search', 'ico sm') }}<input name="q" value="{{ q }}" placeholder="Tìm tên sản phẩm" aria-label="Tìm tên sản phẩm"></label>
+{% set filters %}<label class="input">{{ I('search', 'ico sm') }}<input type="search" enterkeyhint="search" autocomplete="off" autocapitalize="none" spellcheck="false" name="q" value="{{ q }}" placeholder="Tìm tên sản phẩm" aria-label="Tìm tên sản phẩm"></label>
   <select name="tt" aria-label="Trạng thái" onchange="this.form.submit()"><option value="">Mọi trạng thái</option>{% for key, label in STATUS_FILTER.items() %}<option value="{{ key }}"{% if tt == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
   <select name="nguon" aria-label="Nguồn hàng" onchange="this.form.submit()"><option value="">Mọi nguồn hàng</option>{% for key, label in SOURCE_FILTER.items() %}{% if key != 'tk-api' or has_api_account %}<option value="{{ key }}"{% if nguon == key %} selected{% endif %}>{{ label }}</option>{% endif %}{% endfor %}</select>{% endset %}
 {% set empty %}<div class="k-empty">{{ I('search') }}<b>{% if filtered %}Không thấy sản phẩm khớp bộ lọc{% else %}Chưa có sản phẩm nào{% endif %}</b>{% if filtered %}<a class="btn" href="{{ P }}/san-pham">Bỏ lọc</a>{% endif %}</div>{% endset %}
@@ -33,7 +33,7 @@
 <div class="head"><div><h1>Sản phẩm</h1><p>{{ head_p }}</p></div><div class="head-acts">{{ head_acts }}</div></div>
 <nav class="ptabs">{{ tabs }}</nav>
 <div class="layout">
-  <nav class="rail" aria-label="Danh mục"><label class="input">{{ I('search', 'ico sm') }}<input placeholder="Lọc danh mục" aria-label="Lọc danh mục" data-rail></label>{% for s in sections %}<a href="#c-{{ s.c.id }}">{{ webimg(s.c, 'dm', 'xs') }}{{ s.c.name }}{% if s.out %}<span class="dot" title="Có sản phẩm đã hết hàng"><span class="sr">có sản phẩm hết hàng</span></span>{% endif %}<span class="c">{{ s.n }}</span></a>{% endfor %}{% if sections|selectattr('out')|list %}<p class="rail-lg"><span class="dot"></span>Có sản phẩm hết hàng</p>{% endif %}</nav>
+  <nav class="rail" aria-label="Danh mục"><label class="input">{{ I('search', 'ico sm') }}<input type="search" enterkeyhint="search" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Lọc danh mục" aria-label="Lọc danh mục" data-rail></label>{% for s in sections %}<a href="#c-{{ s.c.id }}">{{ webimg(s.c, 'dm', 'xs') }}{{ s.c.name }}{% if s.out %}<span class="dot" title="Có sản phẩm đã hết hàng"><span class="sr">có sản phẩm hết hàng</span></span>{% endif %}<span class="c">{{ s.n }}</span></a>{% endfor %}{% if sections|selectattr('out')|list %}<p class="rail-lg"><span class="dot"></span>Có sản phẩm hết hàng</p>{% endif %}</nav>
   <div>
     <form class="bar2" method="get" action="{{ P }}/san-pham" role="search">{{ filters }}{{ add_btn }}</form>
     {% if sections %}<div class="col-h" aria-hidden="true"><span>Sản phẩm</span><span>Còn hàng</span><span>Giá bán · nhập · lãi</span><span>Đang bán</span><span></span><span></span></div>

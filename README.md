@@ -65,7 +65,7 @@ Không chạy cron của Cách 1 cùng lúc.
 
 ## Nối nguồn hàng
 
-Vào trang Nguồn API › Thêm nguồn, chọn kiểu API, điền tên, địa chỉ `https://` và khoá, bấm **Kiểm tra
+Vào trang Nguồn API › Thêm nguồn, chọn kiểu **Shop cùng phần mềm / API tùy chỉnh**, điền tên, địa chỉ `https://` và khoá, bấm **Kiểm tra
 kết nối** rồi **Lưu nguồn**. Phần mềm không cài sẵn nguồn nào: địa chỉ và khoá do bạn xin từ bên bán hàng cho bạn.
 
 ### Nối với một shop chạy cùng phần mềm này
@@ -94,31 +94,25 @@ Khoá gửi ở header `X-API-Key`.
 
 - `status` là `completed` (đã có hàng), `processing` (đang giao), `refunded` hoặc `cancelled`.
 - Gửi lại cùng `client_ref` thì nguồn phải trả đơn cũ, không trừ tiền lần nữa.
+- Bot gửi kèm header `X-Expected-Price` khi mua: giá mỗi món đã đồng bộ. Nguồn nên trả lỗi 400 nếu giá
+  đã tăng; nguồn không hỗ trợ thì bỏ qua header này.
 - Lỗi 402 là thiếu tiền, 409 là hết hàng, 400/404/422 là từ chối. Các lỗi này nghĩa là chưa trừ tiền.
 
-### Các kiểu API khác
+### Nguồn có API kiểu khác
 
-Nguồn của bạn không theo giao thức trên thì đối chiếu tài liệu của họ với bảng này. Địa chỉ điền vào
-là phần đứng trước các lệnh. Chọn sai kiểu thì nút Kiểm tra kết nối sẽ báo lỗi.
+Viết thêm phần cắm thêm trong `app/rieng/` (thư mục này nằm trong `.gitignore`, cập nhật bản mới không
+đụng tới). Tạo `app/rieng/__init__.py`:
 
-| Kiểu | Khoá gửi ở | Số dư | Danh sách hàng | Mua hàng |
-|---|---|---|---|---|
-| A | `X-API-Key` | `GET /partner/balance` | `GET /partner/products` | `POST /partner/orders` |
-| B | `X-API-Key` | `POST /api/wallet/balance` | `GET /api/products` | `POST /api/orders` |
-| C | `X-API-Key` | `GET /api/balance` | `GET /api/products` | `POST /api/buy` |
-| D | `Authorization: Bearer` | `GET /balance` | `GET /products` | `POST /purchase` |
-| E | `Authorization: Bearer` | `GET /me` | `GET /products?limit=&offset=` | `POST /orders` |
-| F | `Authorization: Bearer` | `GET /me` | `GET /catalog` | `POST /orders` |
-| G | `X-API-Key` | `GET /balance` | `GET /menu` | `POST /orders` |
-| OTP | tham số `api_key` | `GET /balance` | `GET /services` | `GET /rent?serviceId=` |
+```python
+from app.rieng.nguon_x import NguonXClient
 
-Kiểu OTP dùng để thuê số nhận mã. Thêm nguồn xong, mở nguồn để xem mã từng dịch vụ, rồi tạo sản phẩm
-loại Nhận đơn và điền mã đó vào ô "Mã dịch vụ OTP". Khách trả tiền xong bot tự thuê số, gửi số và mã;
-không có mã về thì bot hoàn tiền vào ví của khách. Chỉ thêm được một nguồn OTP.
 
-Nguồn có API kiểu khác thì cần viết thêm một client giống `CustomApiClient` trong
-`app/services/supplier_api.py`, rồi khai báo ở `CLIENTS` (`app/services/supplier_orders.py`)
-và `PROVIDERS` (`app/web/suppliers.py`).
+def register(ext):
+    ext.add_kind(ext.SourceKind("NGUON_X", "Nguồn X", NguonXClient, base_url="https://…"))
+```
+
+`NguonXClient` viết giống `CustomApiClient` trong `app/services/shop_client.py`. Các tuỳ chọn khác và
+cách thêm dịch vụ riêng ghi ở đầu `app/ext.py`. Khởi động lại bot thì kiểu mới hiện ở Nguồn API.
 
 ## Sao lưu
 

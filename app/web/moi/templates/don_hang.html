@@ -6,7 +6,7 @@
   <div class="acts"><a class="btn" href="{{ P }}/don-hang.csv{% if csv_q %}?{{ csv_q }}{% endif %}">Xuất file</a></div></div>
 <nav class="k-tabs"><a href="{{ P }}/don-hang"{% if not loc %} aria-current="page"{% endif %}>Tất cả{% if not loc %}<span class="n">{{ total }}</span>{% endif %}</a><a href="{{ P }}/don-hang?loc=giao-tay"{% if loc == 'giao-tay' %} aria-current="page"{% endif %}>Giao tay<span class="n">{{ n_manual }}</span></a><a href="{{ P }}/don-hang?loc=api"{% if loc == 'api' %} aria-current="page"{% endif %}>API cần kiểm tra<span class="n">{{ n_api }}</span></a><a href="{{ P }}/bao-hanh">Bảo hành</a></nav>
 <form class="k-tool" method="get" action="{{ P }}/don-hang" role="search">{% if loc %}<input type="hidden" name="loc" value="{{ loc }}">{% endif %}
-  <label class="input">{{ I('search', 'ico sm') }}<input name="q" value="{{ q }}" placeholder="Mã đơn, tên hoặc username" aria-label="Tìm đơn"></label>
+  <label class="input">{{ I('search', 'ico sm') }}<input type="search" enterkeyhint="search" autocomplete="off" autocapitalize="none" spellcheck="false" name="q" value="{{ q }}" placeholder="Mã đơn, tên khách hoặc @tên" aria-label="Tìm đơn"></label>
   <select name="tt" aria-label="Trạng thái" onchange="this.form.submit()"><option value="">Mọi trạng thái</option>{% for key, label in STATUS_FILTER.items() %}<option value="{{ key }}"{% if tt == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
   <select name="tg" aria-label="Thời gian" onchange="this.form.submit()">{% for key, label in TIME_FILTER.items() %}<option value="{{ key }}"{% if tg == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
 </form>

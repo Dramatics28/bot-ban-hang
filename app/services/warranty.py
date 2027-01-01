@@ -141,7 +141,7 @@ async def open_claim(
     if order is None or order.status != OrderStatus.FULFILLED or len(order.items) != 1:
         raise WarrantyError("Đơn này chưa được giao tài khoản")
     item = order.items[0]
-    if item.warranty_days_snapshot <= 0:
+    if not item.warranty_span:
         raise WarrantyError("Sản phẩm này không có thời hạn bảo hành")
     sold_items = await original_sold_items(session, order.id)
     if inventory_item_id is not None:
@@ -188,7 +188,7 @@ async def open_claim(
             current_inventory_item_id=selected_id,
             original_inventory_item_id=selected_id,
             warranty_started_at=start,
-            warranty_expires_at=_utc(start) + timedelta(days=item.warranty_days_snapshot),
+            warranty_expires_at=_utc(start) + item.warranty_span,
         )
         session.add(coverage)
         await session.flush()
@@ -369,9 +369,7 @@ async def _finish_replacement(session: AsyncSession, claim: WarrantyClaim, sent_
     stock = await session.get(InventoryItem, claim.replacement_inventory_item_id)
     if claim.replacement_mode == ReplacementWarrantyMode.RESTART:
         coverage.warranty_started_at = sent_at
-        coverage.warranty_expires_at = sent_at + timedelta(
-            days=order.items[0].warranty_days_snapshot
-        )
+        coverage.warranty_expires_at = sent_at + order.items[0].warranty_span
     coverage.current_inventory_item_id = stock.id
     stock.status = InventoryStatus.SOLD
     stock.sold_order_id = order.id

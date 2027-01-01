@@ -1,0 +1,20 @@
+{% extends "ctv/base.html" %}
+{% block body %}
+<div class="k-head"><div><h1>Bot của tôi</h1><p>Bot mới chạy sau khi được duyệt</p></div><div class="acts"><button class="btn primary" type="button" data-dlg="bot-moi">{{ I('plus', 'ico sm') }}Thêm bot</button></div></div>
+<section class="k-panel">{% if rows %}<table class="k-tbl few"><thead><tr><th>Bot</th><th>Khách chuyển khoản vào</th><th>Trạng thái</th></tr></thead><tbody>
+{% for x in rows %}<tr><td><b>{{ x.b.display_name }}</b><small>@{{ x.b.telegram_username or '—' }}</small></td>
+<td data-l="Khách chuyển khoản vào">{% if x.bank %}{{ x.bank.bank_name }} {{ x.bank.account_number }}{% else %}<span class="muted">Chưa có, khách chỉ trả được bằng ví</span>{% endif %}</td>
+<td data-l="Trạng thái">{{ pill(x.st[0], x.st[1]) }}</td></tr>{% endfor %}</tbody></table>
+{% else %}<div class="k-empty">{{ I('bot') }}<b>Chưa có bot</b><span>Mở @BotFather trên Telegram, gõ /newbot để tạo bot rồi thêm vào đây.</span><button class="btn primary" type="button" data-dlg="bot-moi">Thêm bot</button></div>{% endif %}</section>
+{% endblock %}
+{% block dialogs %}
+<dialog class="hp-dlg" id="bot-moi" aria-labelledby="bot-h"><form class="hp-box" method="post" action="/partner/bots">{{ hidden() }}
+  <div class="hp-dhd"><h2 id="bot-h">Thêm bot</h2>{{ x_close() }}</div>
+  <div class="hp-db">
+    <div class="k-field"><label for="b-ten">Tên shop</label><input class="k-in" id="b-ten" name="display_name" maxlength="120" required autocomplete="off"></div>
+    <div class="k-field"><label for="b-user">Username bot</label><input class="k-in" id="b-user" name="telegram_username" minlength="5" maxlength="64" required placeholder="shopcuatoi_bot" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+    <div class="k-field"><label for="b-token">Token</label><input class="k-in" id="b-token" name="bot_token" type="password" minlength="20" maxlength="255" required autocomplete="off"><span class="hint">Lấy ở @BotFather. Token được mã hoá và không hiện lại.</span></div>
+  </div>
+  <div class="hp-ft"><button type="button" class="btn" data-close>Huỷ</button><button type="submit" class="btn primary">Gửi duyệt</button></div>
+</form></dialog>
+{% endblock %}

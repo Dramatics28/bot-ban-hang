@@ -263,10 +263,13 @@ class ServiceWorkOrder(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     admin_notified_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    # Thuê OTP (otp_rental.py): đơn thuê ở nguồn, số đã thuê và lúc hết hạn
+    # OTP rental or another service: the source's order, the rented number and its expiry.
     otp_order_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     otp_phone: Mapped[str | None] = mapped_column(String(20), nullable=True)
     otp_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Some services put the source's order in otp_order_id; the quote it was bought
+    # with is kept so a timed-out POST /orders is resent with the very same body.
+    supplier_quote_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     result_encrypted: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     attempts: Mapped[int] = mapped_column(default=0)
     last_error: Mapped[str | None] = mapped_column(String(500), nullable=True)

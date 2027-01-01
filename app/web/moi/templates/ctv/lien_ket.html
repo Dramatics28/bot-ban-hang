@@ -1,0 +1,9 @@
+{% extends "ctv/base.html" %}
+{% block body %}
+<div class="k-head"><div><a class="k-back" href="/partner/nguon-api">{{ I('right', 'ico sm') }}Nguồn API</a><h1>Liên kết Telegram</h1></div></div>
+<section class="k-panel ctv-hep"><div class="k-pb k-form">
+  <p>Bấm nút dưới, Telegram mở bot @{{ bot }}. Bấm <b>Start</b> rồi bấm <b>Đồng ý</b>. Đơn của shop bạn sẽ trừ vào ví của tài khoản Telegram đó.</p>
+  <a class="btn primary" href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ I('send', 'ico sm') }}Mở Telegram</a>
+  <div class="k-field"><label for="lk-url">Hoặc chép link</label><div class="k-inline"><input class="k-in" id="lk-url" value="{{ url }}" readonly><button class="btn" type="button" data-copy="lk-url">Chép</button></div><span class="hint">Link dùng một lần, hết hạn sau {{ minutes }} phút. Đừng gửi cho người khác.</span></div>
+  <a class="btn" href="/partner/nguon-api">Tôi đã đồng ý trong bot</a></div></section>
+{% endblock %}

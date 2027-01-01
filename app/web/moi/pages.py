@@ -17,7 +17,7 @@ from app.core.config import get_settings
 from app.db.session import get_session
 from app.models.catalog import Product, ProductStatus
 from app.models.order import Order, OrderItem
-from app.models.organization import AdminRole, AdminUiPref
+from app.models.organization import AdminRole, AdminUiPref, Store
 from app.models.supplier import SupplierConnection, SupplierProduct
 from app.models.user import User
 from app.services.admin_auth import (
@@ -38,7 +38,7 @@ from app.web.moi.core import (
     PALETTES,
     RADII,
     SIZES,
-    STATIC,
+    STATICS,
     THEMES,
     VN,
     Checked,
@@ -72,27 +72,34 @@ def go(target: str) -> RedirectResponse:
 # ---------- tệp tĩnh (css, js, phông) ----------
 @router.get("/tep/{name:path}")
 async def static_file(name: str) -> FileResponse:
-    path = (STATIC / name).resolve()
-    if not path.is_relative_to(STATIC.resolve()) or not path.is_file():
+    for static in STATICS:
+        path = (static / name).resolve()
+        if path.is_relative_to(static.resolve()) and path.is_file():
+            break
+    else:
         raise HTTPException(404)
     # Đường dẫn luôn kèm ?v=<mã phiên bản tệp> nên cho trình duyệt giữ lâu.
     return FileResponse(path, headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
 
 # ---------- đăng nhập ----------
-def _login_page(request: Request, nxt: str, error: str = "") -> HTMLResponse:
+async def _login_page(
+    request: Request, session: AsyncSession, nxt: str, error: str = ""
+) -> HTMLResponse:
+    signup = await session.scalar(select(Store.partner_signup).order_by(Store.created_at).limit(1))
     page = ENV.get_template("dang_nhap.html").render(
-        csrf=csrf_token(request, ""), next=nxt, error=error, prefs=DEFAULT_PREFS
+        csrf=csrf_token(request, ""), next=nxt, error=error, prefs=DEFAULT_PREFS,
+        signup=bool(signup),
     )
     return with_csrf_cookie(request, HTMLResponse(page, headers={"Cache-Control": "no-store"}))
 
 
 @router.get("/dang-nhap")
-async def login_page(request: Request, next: str = P):
+async def login_page(request: Request, session: Session, next: str = P):
     identity = read_session_token(request.cookies.get("admin_session", ""))
     if identity and identity.role == AdminRole.OWNER:
         return go(safe_next(next))
-    return _login_page(request, safe_next(next))
+    return await _login_page(request, session, safe_next(next))
 
 
 @router.post("/dang-nhap")
@@ -106,14 +113,14 @@ async def login(
 ):
     nxt = safe_next(next)
     if not csrf_valid(request, csrf, ""):
-        return _login_page(request, nxt, "Trang đăng nhập đã cũ, hãy thử lại.")
+        return await _login_page(request, session, nxt, "Trang đăng nhập đã cũ, hãy thử lại.")
     ip = client_ip(request)
     if await login_blocked(session, username, ip):
-        return _login_page(request, nxt, "Sai quá nhiều lần. Hãy đợi 15 phút rồi thử lại.")
+        return await _login_page(request, session, nxt, "Sai quá nhiều lần. Hãy đợi 15 phút rồi thử lại.")
     identity = await authenticate(session, username, password)
     if identity is None:
         await record_login_failure(session, username, ip)
-        return _login_page(request, nxt, "Sai tên đăng nhập hoặc mật khẩu.")
+        return await _login_page(request, session, nxt, "Sai tên đăng nhập hoặc mật khẩu.")
     # Nhân viên / CTV vẫn vào được trang của họ như ở trang đăng nhập cũ.
     destination = {AdminRole.PARTNER: "/partner", AdminRole.STAFF: "/staff"}.get(identity.role, nxt)
     response = go(destination)
@@ -351,7 +358,9 @@ async def _source_hits(session: AsyncSession, text: str) -> list[dict]:
         )
     }
     hits = []
-    for conn in await session.scalars(select(SupplierConnection)):
+    for conn in await session.scalars(
+        select(SupplierConnection).where(SupplierConnection.partner_id.is_(None))
+    ):
         for row in conn.catalog_snapshot or []:
             name, ext = str(row.get("name") or ""), str(row.get("id") or "")
             if not name:

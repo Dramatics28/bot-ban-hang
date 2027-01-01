@@ -1,0 +1,40 @@
+{% macro I(n, c='ico') %}<svg class="{{ c }}" aria-hidden="true"><use href="#i-{{ n }}"/></svg>{% endmacro %}
+{% macro pill(tone, t) %}<span class="pill {{ tone }}">{{ t }}</span>{% endmacro %}
+{% macro hidden() %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endmacro %}
+{% macro x_close() %}<button type="button" class="hp-x" data-close aria-label="Đóng">{{ I('plus') }}</button>{% endmacro %}
+{% set NAV = [
+  ('tong-quan', 'Tổng quan', 'home', '/partner'),
+  ('don-hang', 'Đơn hàng', 'order', '/partner/orders'),
+  ('san-pham', 'Sản phẩm', 'box', '/partner/catalog'),
+  ('nguon-api', 'Nguồn API', 'plug', '/partner/nguon-api'),
+] %}
+{% set KHAC = [
+  ('bot', 'Bot của tôi', 'bot', '/partner/bots'),
+  ('kho', 'Kho hàng', 'folder', '/partner/inventory'),
+  ('khach', 'Khách hàng', 'users', '/partner/customers'),
+  ('tai-khoan', 'Tài khoản', 'gear', '/partner/account'),
+] %}
+<!DOCTYPE html>
+<html lang="vi" data-theme="b">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="/favicon.ico?v=3" sizes="48x48"><link rel="icon" type="image/svg+xml" href="{{ P }}/tep/favicon.svg?v={{ V }}"><link rel="apple-touch-icon" href="/apple-touch-icon.png?v=3"><meta name="theme-color" content="#0b6b57">
+<title>{{ title }} · CTV</title>
+<link rel="stylesheet" href="{{ P }}/tep/fonts.css?v={{ V }}"><link rel="stylesheet" href="{{ P }}/tep/tokens.css?v={{ V }}"><link rel="stylesheet" href="{{ P }}/tep/base.css?v={{ V }}">
+<link rel="stylesheet" href="{{ P }}/tep/kit.css?v={{ V }}"><link rel="stylesheet" href="{{ P }}/tep/b.css?v={{ V }}"><link rel="stylesheet" href="{{ P }}/tep/moi.css?v={{ V }}"><link rel="stylesheet" href="{{ P }}/tep/ctv.css?v={{ V }}">
+</head>
+<body class="ctvp">
+<script src="{{ P }}/tep/icons.js?v={{ V }}"></script>
+{% macro cur(on) %}{% if on %} aria-current="page"{% endif %}{% endmacro %}
+<header class="top"><div class="top-in">
+  <a class="logo" href="/partner"><span class="logo-mark">{{ I('logo', 'ico sm') }}</span><span class="ctv-ten">{{ partner.display_name }}</span></a>
+  <nav class="tnav" aria-label="Trang CTV">{% for key, t, ic, h in NAV + KHAC %}<a href="{{ h }}"{{ cur(section == key) }}>{{ t }}</a>{% endfor %}</nav>
+  <form class="ctv-out" method="post" action="/partner/dang-xuat">{{ hidden() }}<button class="btn icon ghost" type="submit" aria-label="Đăng xuất" title="Đăng xuất">{{ I('logout') }}</button></form>
+</div></header>
+<main class="wrap"><div class="pg">{% block body %}{% endblock %}</div><p class="by"><a href="https://t.me/appstoreviet" target="_blank" rel="noopener">By Asv</a></p></main>
+<nav class="tabbar" aria-label="Trang CTV">{% for key, t, ic, h in NAV + [('menu', 'Menu', 'menu', '/partner/menu')] %}<a href="{{ h }}"{{ cur(section == key or (key == 'menu' and section in ('bot', 'kho', 'khach', 'tai-khoan'))) }}>{{ I(ic) }}{{ t }}</a>{% endfor %}</nav>
+{% block dialogs %}{% endblock %}
+<script src="{{ P }}/tep/combobox.js?v={{ V }}"></script><script src="{{ P }}/tep/moi.js?v={{ V }}"></script><script src="{{ P }}/tep/tien.js?v={{ V }}"></script><script src="{{ P }}/tep/xn.js?v={{ V }}"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

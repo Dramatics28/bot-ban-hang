@@ -1,0 +1,24 @@
+{% extends "ctv/base.html" %}
+{% block body %}
+<div class="k-head"><div><h1>Tổng quan</h1><p>Tình hình shop của bạn</p></div></div>
+{% set steps_done = (1 if tele else 0) + (1 if bots else 0) + (1 if n_products else 0) %}
+{% if steps_done < 3 %}
+<section class="k-panel"><div class="k-ph"><div><h2>Bắt đầu bán trong 3 bước</h2><p>Xong {{ steps_done }}/3</p></div></div>
+<ol class="ctv-steps">
+  <li class="{{ 'done' if tele }}"><span class="so">{% if tele %}{{ I('check', 'ico sm') }}{% else %}1{% endif %}</span><div><b>Liên kết Telegram</b><small>{% if tele %}Đã liên kết {{ '@' ~ tele.telegram_username if tele.telegram_username else tele.telegram_user_id }}{% else %}Để lấy hàng từ Shop chính bằng ví của bạn{% endif %}</small></div>
+    {% if not tele %}<form method="post" action="/partner/telegram/lien-ket">{{ hidden() }}<button class="btn primary" type="submit">Liên kết</button></form>{% endif %}</li>
+  <li class="{{ 'done' if bots }}"><span class="so">{% if bots %}{{ I('check', 'ico sm') }}{% else %}2{% endif %}</span><div><b>Thêm bot bán hàng</b><small>{% if bot_waiting %}Đã gửi, đang chờ duyệt{% elif bots %}Có {{ bots|length }} bot{% else %}Tạo bot ở @BotFather rồi dán token vào đây{% endif %}</small></div>
+    {% if not bots %}<a class="btn{{ ' primary' if tele }}" href="/partner/bots">Thêm bot</a>{% endif %}</li>
+  <li class="{{ 'done' if n_products }}"><span class="so">{% if n_products %}{{ I('check', 'ico sm') }}{% else %}3{% endif %}</span><div><b>Chọn hàng để bán</b><small>{% if n_products %}Có {{ n_products }} sản phẩm{% else %}Lấy từ Shop chính hoặc API riêng của bạn{% endif %}</small></div>
+    {% if not n_products %}<a class="btn{{ ' primary' if tele and bots }}" href="/partner/nguon-api">Chọn hàng</a>{% endif %}</li>
+</ol></section>
+{% endif %}
+{% if n_review %}<a class="k-note ctv-warn" href="/partner/orders">{{ I('alert', 'ico sm') }}<span><b>{{ n_review }} đơn cần kiểm tra</b>. Khách đã trả tiền nhưng chưa rõ đã lấy được hàng chưa.</span></a>{% endif %}
+<div class="ctv-so">
+  <div><span>Doanh thu</span><b class="num">{{ revenue|vnd }}</b><small>{% if refunded %}Đã trừ {{ refunded|vnd }} hoàn bảo hành{% else %}Đơn đã thanh toán{% endif %}</small></div>
+  <div><span>Tiền hàng</span><b class="num">{{ cost|vnd }}</b><small>Giá nhập lúc bán</small></div>
+  <div><span>Lãi</span><b class="num{{ ' am' if profit < 0 }}">{{ profit|vnd }}</b><small>Doanh thu trừ tiền hàng</small></div>
+  <div><span>Ví ở Shop chính</span><b class="num">{{ wallet|vnd if tele else '—' }}</b><small>{{ 'Nạp thêm trong bot Shop chính' if tele else 'Chưa liên kết Telegram' }}</small></div>
+</div>
+<section class="k-panel ctv-links"><a href="/partner/orders"><b>{{ n_orders }}</b><span>Đơn hàng</span></a><a href="/partner/catalog"><b>{{ n_products }}</b><span>Sản phẩm</span></a><a href="/partner/bots"><b>{{ bots|length }}</b><span>Bot</span></a></section>
+{% endblock %}

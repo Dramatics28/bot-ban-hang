@@ -13,6 +13,7 @@ from aiogram import Bot
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from sqlalchemy import exists, func, select, update
 
+from app import ext
 from app.core.security import encrypt_secret
 from app.db.session import SessionLocal
 from app.models.audit import AuditLog
@@ -29,8 +30,9 @@ from app.models.payment import (
     WalletLedger,
 )
 from app.models.user import User
-from app.services.admin_notifications import add_admin_notification
+from app.services.admin_notifications import add_admin_notification, store_alert_bot_id
 from app.services.supplier_orders import _credit_wallet
+from app.services.short_orders import refund_if_short
 from app.services.telegram_sender import send_for_bot_user
 
 logger = logging.getLogger(__name__)
@@ -39,7 +41,7 @@ REPLY_HINT = "↩️ Trả lời (reply) tin này bằng nội dung giao cho kh�
 MAX_RESULT_LENGTH = 10000
 KEEP_UNSENT_FOR = timedelta(days=2)  # older unsent alerts are dropped, not delivered late
 # Orders fulfilled before this moment (the deploy) never get a "Hoàn thành" alert.
-FULFILLED_ALERTS_FROM = datetime(2026, 1, 1, tzinfo=UTC)
+FULFILLED_ALERTS_FROM = datetime(2026, 12, 5, 5, 55, tzinfo=UTC)
 FULFILLED_TITLE = "Hoàn thành "
 CANCEL = "adm_cancel:"  # nút Huỷ trên tin báo đơn lỗi (FAILED): hỏi lại trước khi huỷ
 CANCEL_OK = "adm_cancel_ok:"
@@ -124,7 +126,7 @@ async def submit_service_result(session, order_id, result: str) -> bool:
     return claimed is not None
 
 
-async def notify_paid_manual_orders() -> int:
+async def notify_paid_manual_orders(bot: Bot | None = None) -> int:
     """One alert per paid manual-service order: what was bought, by whom, how it was paid."""
     async with SessionLocal() as session:
         job_ids = list(
@@ -138,11 +140,14 @@ async def notify_paid_manual_orders() -> int:
                     ServiceWorkOrder.status == ServiceWorkStatus.READY,
                     ServiceWorkOrder.admin_notified_at.is_(None),
                     Product.product_type == ProductType.MANUAL_SERVICE,
-                    Product.otp_service_id.is_(None),  # thuê OTP: bot tự giao
+                    Product.otp_service_id.is_(None),  # OTP rentals are automatic
+                    *ext.not_service_products(Product.id),  # so are these
                 )
                 .limit(20)
             )
         )
+    job_ids = [job_id for job_id in job_ids if not await refund_if_short(job_id, bot)]
+    async with SessionLocal() as session:
         for job_id in job_ids:
             order_id = await session.scalar(
                 update(ServiceWorkOrder)
@@ -268,10 +273,13 @@ async def forward_admin_notifications(bot: Bot | None = None) -> int:
     for notification_id in pending:
         async with SessionLocal() as session:
             waiting = await session.get(AdminNotification, notification_id)
+            if waiting is None:
+                continue
+            # tin chung của shop: bot mặc định có thể chưa có token/ID admin
+            bot_id = waiting.bot_instance_id or await store_alert_bot_id(session)
             if (
-                waiting is not None
-                and waiting.created_at > keep_since
-                and not await admin_ids_for_bot(session, waiting.bot_instance_id)
+                waiting.created_at > keep_since
+                and not await admin_ids_for_bot(session, bot_id)
                 and not (
                     waiting.entity_type == "order" and waiting.entity_id
                     and await staff_ids_for_order(session, waiting.entity_id)
@@ -292,7 +300,7 @@ async def forward_admin_notifications(bot: Bot | None = None) -> int:
             if claimed is None:
                 continue
             notification = await session.get(AdminNotification, notification_id)
-            admin_ids = await admin_ids_for_bot(session, notification.bot_instance_id)
+            admin_ids = await admin_ids_for_bot(session, bot_id)
             markup = None
             lines = [f"🔔 <b>{html.escape(notification.title)}</b>"]
             if notification.message:
@@ -318,7 +326,7 @@ async def forward_admin_notifications(bot: Bot | None = None) -> int:
         for admin_id in admin_ids:
             try:
                 await send_for_bot_user(
-                    bot_instance_id=notification.bot_instance_id,
+                    bot_instance_id=bot_id,
                     user_id=None,
                     fallback_chat_id=admin_id,
                     text="\n".join(lines),

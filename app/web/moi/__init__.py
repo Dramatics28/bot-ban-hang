@@ -12,6 +12,7 @@ from app.web.moi import (  # noqa: E402,F401  (đăng ký route)
     compare,
     ctv,
     customers,
+    dang_ky,
     finance,
     images,
     notices,

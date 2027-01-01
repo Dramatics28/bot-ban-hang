@@ -13,6 +13,7 @@ from sqlalchemy import (
     LargeBinary,
     String,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -35,15 +36,27 @@ class SupplierPricingMode(enum.StrEnum):
 
 class SupplierConnection(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "supplier_connections"
-    # nhiều nguồn cùng kiểu API được (khác địa chỉ base_url / khác tài khoản)
-    __table_args__ = (Index("ix_supplier_store_code", "store_id", "provider_code"),)
+    # nhiều nguồn cùng kiểu API được (khác địa chỉ base_url / khác tài khoản), xem migration 0049
+    __table_args__ = (
+        Index("ix_supplier_store_code", "store_id", "provider_code"),
+        Index(  # mỗi CTV đúng một nguồn Shop chính
+            "uq_supplier_main_shop", "partner_id", unique=True,
+            sqlite_where=text("provider_code = 'MAIN_SHOP'"),
+            postgresql_where=text("provider_code = 'MAIN_SHOP'"),
+        ),
+    )
 
     store_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("stores.id", ondelete="RESTRICT"), index=True
     )
+    # NULL = nguồn của chủ shop; có giá trị = nguồn riêng của CTV đó (0062). Trang và tiến trình của
+    # chủ shop phải lọc is_(None); đơn chỉ mua ở nguồn cùng chủ với sản phẩm (supplier_choices).
+    partner_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("partners.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
     provider_code: Mapped[str] = mapped_column(String(40))
     display_name: Mapped[str] = mapped_column(String(120))
-    # Địa chỉ API riêng của nguồn; bắt buộc với nguồn API tùy chỉnh.
+    # Địa chỉ API riêng của nguồn; NULL = dùng BASE_URL viết sẵn trong client của provider.
     base_url: Mapped[str | None] = mapped_column(String(255), nullable=True)
     api_key_encrypted: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     is_enabled: Mapped[bool] = mapped_column(default=False)
@@ -60,7 +73,7 @@ class SupplierConnection(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 class SupplierProduct(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "supplier_products"
     __table_args__ = (
-        # nhiều nguồn cho một sản phẩm (0054), mua theo thứ tự `priority` (0056)
+        # nhiều nguồn cho một sản phẩm (0054): mua ở nguồn rẻ nhất, hoặc theo `priority` (0063)
         Index("ix_supplier_product_local", "product_id"),
         UniqueConstraint("supplier_id", "external_product_id", name="uq_supplier_product_external"),
     )
@@ -80,14 +93,24 @@ class SupplierProduct(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         Enum(SupplierPricingMode, native_enum=False), default=SupplierPricingMode.MANUAL
     )
     markup_value: Mapped[int] = mapped_column(BigInteger, default=0)
-    # thứ tự ưu tiên giữa các nguồn của cùng sản phẩm (nhỏ = dùng trước), admin kéo lên/đẩy xuống
+    # lãi riêng của nguồn này; NULL = dùng lãi chung của sản phẩm (markup_value) (0063)
+    own_markup_vnd: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # thứ tự admin xếp tay (nhỏ = dùng trước), chỉ dùng khi Product.manual_source_order
     priority: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # Món dịch vụ (app/ext.py): from bulk_min_qty units on, sell at bulk_price_vnd each.
+    bulk_min_qty: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    bulk_price_vnd: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     notify_on_restock: Mapped[bool] = mapped_column(default=True)
     last_restock_notified_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
     is_enabled: Mapped[bool] = mapped_column(default=False)
     checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    @property
+    def markup(self) -> int:
+        """Tiền lãi khi bán hàng của nguồn này."""
+        return self.markup_value if self.own_markup_vnd is None else self.own_markup_vnd
 
 
 class SupplierOrder(UUIDPrimaryKeyMixin, TimestampMixin, Base):

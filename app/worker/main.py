@@ -4,6 +4,7 @@ import logging
 from aiogram import Bot
 from aiogram.client.default import DefaultBotProperties
 
+from app import ext
 from app.db.session import SessionLocal
 from app.services.bot_config import get_effective_bot_token
 from app.services.deliveries import run_delivery_worker
@@ -17,6 +18,7 @@ from app.services.warranty import run_warranty_worker
 
 async def main() -> None:
     logging.basicConfig(level=logging.INFO)
+    ext.kinds()  # phần riêng thiếu hoặc lỗi thì dừng ngay, chưa nhận đơn nào
     async with SessionLocal() as session:
         fallback_token = await get_effective_bot_token(session)
     fallback_bot = (

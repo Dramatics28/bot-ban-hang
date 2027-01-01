@@ -54,6 +54,8 @@ class Store(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     home_config: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # Quản lý API: True = khách nào cũng tự tạo key ở nút 🔑 API; False = chỉ người admin thêm.
     api_self_serve: Mapped[bool] = mapped_column(default=False, server_default="0")
+    # True = ai cũng tạo được tài khoản CTV ở /admin-moi/dang-ky (0062)
+    partner_signup: Mapped[bool] = mapped_column(default=False, server_default="0")
 
 
 class BotInstance(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -81,6 +83,21 @@ class BotInstance(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         Enum(BotApprovalStatus, native_enum=False),
         default=BotApprovalStatus.APPROVED,
         index=True,
+    )
+    # Trang chủ riêng của bot (cùng dạng stores.home_config); None = dùng Trang chủ chung.
+    home_config: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+
+
+class BotHiddenProduct(Base):
+    """Sản phẩm KHÔNG hiện ở một bot. Không có dòng = hiện, nên hàng mới tự hiện ở mọi bot."""
+
+    __tablename__ = "bot_hidden_products"
+
+    bot_instance_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("bot_instances.id", ondelete="CASCADE"), primary_key=True
+    )
+    product_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("products.id", ondelete="CASCADE"), primary_key=True, index=True
     )
 
 

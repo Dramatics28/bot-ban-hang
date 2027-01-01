@@ -286,7 +286,7 @@ a.k-src:hover{border-color:var(--accent);box-shadow:var(--shadow-pop)}
 .bu-stat b{font-size:20px}.bu-stat span{font-size:12.5px;color:var(--muted)}
 .bu-stat .warn b{color:var(--warn)}
 @media (max-width:860px){.bu-steps{grid-template-columns:1fr}.bu-stat{grid-template-columns:1fr 1fr}}
-/* Soạn tin: */
+/* Đăng nhóm */
 .dn-lang{margin-bottom:16px}
 .dn{display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:16px;align-items:start}
 .dn-main{display:grid;gap:16px;min-width:0}
@@ -318,7 +318,7 @@ a.k-src:hover{border-color:var(--accent);box-shadow:var(--shadow-pop)}
   .lai-set{display:inline-flex;align-items:center}
 }
 
-/* Soạn tin: emoji Premium */
+/* Đăng nhóm: emoji Premium */
 .pe{position:relative;display:inline-block;padding-right:2px}
 .pe-badge{position:absolute;top:-2px;right:-4px;width:8px;height:8px;overflow:hidden;border-radius:50%;background:#7c3aed;box-shadow:0 0 0 2px var(--surface);color:transparent;font-size:1px}
 .dn-pm{display:inline-block;margin-left:6px;padding:0 6px;border-radius:var(--r-pill);background:#ede9fe;color:#5b21b6;font-style:normal;font-size:12px;font-weight:700;line-height:18px;vertical-align:1px}
@@ -381,7 +381,7 @@ details:has(>summary .cat-sw[aria-checked="false"])>summary :is(h2,b){color:var(
 .sx-r .wimg,.dn-ch .wimg{width:28px;height:28px;border-radius:8px;font-size:13px}
 .dn-p .wimg{width:22px;height:22px;border-radius:6px;font-size:12px}
 .dn-p{grid-template-columns:18px auto minmax(0,1fr) auto}
-/* Soạn tin: kiểu Menu khung trích, xem trước nền tối như Telegram */
+/* Đăng nhóm: kiểu Menu khung trích, xem trước nền tối như Telegram */
 .dn-mn[hidden],.dn-ls[hidden]{display:none!important}
 .dn-hint{grid-column:1/-1;margin:0;font-size:12.5px;color:var(--muted)}
 .dn-txt{white-space:pre-wrap;word-break:break-word;font-size:13.5px;line-height:1.5}
@@ -413,8 +413,8 @@ details:has(>summary .cat-sw[aria-checked="false"])>summary :is(h2,b){color:var(
 .pp-row{display:flex;gap:8px;flex-wrap:wrap}.pp-row .k-in{flex:1;min-width:140px}
 .pp-acts{display:flex;gap:8px;flex-wrap:wrap}
 .pp-note{font-size:12.5px;margin-top:10px}
-.k-fsec .k-pb>.wide{grid-column:1/-1}
-/* Soạn tin: bảng hiển thị tin rich (dòng đầu bảng = tiêu đề cột) */
+.k-fsec .k-pb>.wide{grid-column:1/-1}.k-rieng{display:grid;grid-template-columns:1fr 1fr;gap:14px 16px}.k-rieng>.wide{grid-column:1/-1}[data-cho][hidden]{display:none!important}@media (max-width:860px){.k-rieng{grid-template-columns:1fr}}
+/* Đăng nhóm: bảng như Telegram hiển thị tin rich (dòng đầu bảng = tiêu đề cột) */
 .dn-tb{width:100%;margin:4px 0 8px;border-collapse:separate;border-spacing:0;border:1px solid var(--line);border-radius:8px;overflow:hidden;font-size:13px}
 .dn-tb th,.dn-tb td{padding:5px 8px;text-align:left;vertical-align:middle;border-top:1px solid var(--line);font-weight:400}
 .dn-tb th+th,.dn-tb td+td{border-left:1px solid var(--line)}
@@ -522,7 +522,7 @@ button.mt-c:hover .mt-tip,button.mt-c:focus .mt-tip{display:block}
 @media (max-width:600px){.mt-t{display:none}.mt-tbl tr.tot{border-top:1px solid var(--line-strong)}}
 @media (pointer:coarse){.mt-yr button{min-height:44px}}
 
-/* ---- Soạn tin: chọn Kiểu tin bằng thẻ (Danh sách / Bảng / Menu) ---- */
+/* ---- Đăng nhóm: chọn Kiểu tin bằng thẻ (Danh sách / Bảng / Menu) ---- */
 [data-k][hidden]{display:none!important}
 .dn-kieu{border:0;padding:0;margin:0}
 .dn-kieu>legend{padding:0;margin-bottom:6px;font-size:13.5px;font-weight:600}
@@ -795,7 +795,7 @@ button.mt-c:hover .mt-tip,button.mt-c:focus .mt-tip{display:block}
 .k-note,.k-head p,.k-field .hint,.hp-p,.nb-hint,.tc-lf small{max-width:72ch}
 @media (min-width:701px) and (max-width:1100px){.k-tbl .hide-m{display:none}.k-panel:has(>.k-tbl){overflow-x:auto}.k-tbl td,.k-tbl th{padding-left:12px;padding-right:12px}}
 /* bảng ≤5 cột: cột sau co theo nội dung (cách nhau ~40px), cột đầu nhận phần còn lại.
-   bỏ giới hạn 1100px — bảng phải thẳng mép với ô tìm/bộ lọc phía trên */
+   Bỏ giới hạn 1100px — bảng phải thẳng mép với ô tìm/bộ lọc phía trên */
 @media (min-width:701px){
   .k-tbl.few:not(.rc) th:not(:first-child),.k-tbl.few:not(.rc) td:not(:first-child){width:1%;white-space:nowrap;padding-left:28px}
   .k-tbl.few:not(.rc) td small{white-space:normal}
@@ -1024,9 +1024,11 @@ input:not(:placeholder-shown)+.nb-enh{display:none}
 .ns-num{text-align:right}.ns-num .num{font-weight:700}.ns-num b.bad{color:var(--bad)}
 .ns-skip{color:var(--bad)!important;font-weight:600}
 .ns-act{display:flex;gap:6px;justify-content:flex-end}
+.ns-lr{display:flex;gap:6px;align-items:center;justify-content:flex-end;margin-top:6px}.ns-lr small{white-space:nowrap}.ns-lr .k-in{width:96px;min-width:0}
+.ns-mode{margin:10px 0 0}
 .ns-next{margin:8px 0 0;padding:8px 10px;border-radius:var(--r-sm);background:var(--surface-2);font-size:13.5px;color:var(--ink-2)}
 .ns-add{margin:10px 0 0}.ns-add .cb{flex:1 1 260px;width:auto;min-width:0}
-@media (max-width:760px){.ns-it{grid-template-columns:1fr 1fr}.ns-role,.ns-nm,.ns-act{grid-column:1/-1}.ns-num{text-align:left}.ns-act{justify-content:flex-start}}
+@media (max-width:760px){.ns-it{grid-template-columns:1fr 1fr}.ns-role,.ns-nm,.ns-act{grid-column:1/-1}.ns-num{text-align:left}.ns-act,.ns-lr{justify-content:flex-start}}
 @media (pointer:coarse),(max-width:600px){.ns-act .btn{min-height:44px}}
 /* Sửa sản phẩm 2 cột trên PC (18/12): trái nội dung + giao hàng, phải giá, hiển thị, ảnh */
 .sp-grid{grid-template-columns:minmax(0,1fr)}
@@ -1062,3 +1064,19 @@ form.ln-en [data-ln-en] .k-in{border-color:var(--accent)}
 
 /* trang Sản phẩm, máy tính: cột danh mục bên trái cuộn riêng khi dài hơn màn (--vh do moi.js đặt, đúng cả khi phóng cỡ chữ) */
 @media (min-width:861px){.rail{max-height:calc(var(--vh,100vh) - 104px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}.rail .input{position:sticky;top:0;z-index:1;background:var(--surface);box-shadow:0 -6px 0 2px var(--surface)}}
+
+/* Sản phẩm hiện ở từng bot (bot_san_pham.html) và "Hiện ở bot nào" (san_pham_sua.html) */
+.bsp input[type=checkbox],.sp-bot input[type=checkbox]{width:20px;height:20px;flex:none;margin:0;accent-color:var(--accent)}
+.bsp-n{margin:0 0 12px;font-size:14px;color:var(--muted)}.bsp-n b{color:var(--ink)}
+.bsp .k-panel[hidden],.bsp-r[hidden]{display:none}
+.k-ph.bsp-h{justify-content:flex-start;gap:12px;cursor:pointer}.bsp-h h2{min-width:0}.bsp-h>small{margin-left:auto;font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
+.bsp-r{display:flex;align-items:center;gap:12px;min-height:56px;padding:8px 20px;border-top:1px solid var(--line);cursor:pointer}
+.bsp-t{flex:1;min-width:0}.bsp-t b{display:block;font-size:14.5px;font-weight:600;overflow-wrap:anywhere}.bsp-t small{font-size:13px;color:var(--muted)}
+.bsp-r:has([name=hien]:not(:checked)) .bsp-t b{color:var(--muted);font-weight:500}
+@media (hover:hover){.bsp-r:hover{background:var(--surface-2)}}
+@media (max-width:700px){.bsp-r{padding:8px 16px}}
+.sp-bot{grid-column:1/-1;border:0;margin:0;padding:12px 0 0;min-width:0}.sp-bot legend{float:left;width:100%;padding:0;font-size:14.5px;font-weight:600}
+.sp-bot small{font-size:13px;color:var(--muted)}.sp-bot>small{display:block;clear:both}.sp-bot label{display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer}
+.bot-ph .acts{display:flex;gap:8px;flex-wrap:wrap}
+@media (max-width:700px){.bot-ph{flex-direction:column;align-items:stretch}.bot-ph>.btn,.bot-ph .acts .btn{flex:1 1 auto;justify-content:center}}
+.bh-2{display:grid;grid-template-columns:1fr 1fr;gap:10px}.bh-o{display:flex;align-items:center;gap:6px;min-width:0}.bh-o .k-in{min-width:0;flex:1}

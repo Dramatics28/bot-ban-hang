@@ -81,7 +81,7 @@
   <div class="hp-dhd"><h2 id="vi-h">Cộng / trừ ví · {{ name }}</h2><button type="button" class="hp-x" data-close aria-label="Đóng">{{ I('plus') }}</button></div>
   <div class="hp-db">
     <p class="muted">Số dư hiện có: <b class="num">{{ balance|vnd }}</b></p>
-    <div class="k-field"><label for="vi-tien">Số tiền (đ)</label><input data-tien class="k-in" id="vi-tien" name="amount_vnd" type="number" step="1000" min="-100000000" max="100000000" required inputmode="numeric" placeholder="100000 để cộng, -50000 để trừ"><span class="hint">Số âm là trừ ví. Không trừ quá số dư.</span></div>
+    <div class="k-field"><label for="vi-tien">Số tiền (đ)</label><input data-tien class="k-in" id="vi-tien" name="amount_vnd" type="number" min="-100000000" max="100000000" required inputmode="numeric" placeholder="100000 để cộng, -50000 để trừ"><span class="hint">Số âm là trừ ví. Không trừ quá số dư.</span></div>
     <div class="k-field"><label for="vi-ly">Lý do</label><input class="k-in" id="vi-ly" name="reason" minlength="3" maxlength="500" required placeholder="Ví dụ: đối soát giao dịch đến trễ"><span class="hint">Lý do ghi vào lịch sử ví của khách</span></div>
   </div>
   <div class="hp-ft"><button type="button" class="btn" data-close>Huỷ</button><button type="submit" class="btn primary">Ghi vào ví</button></div>

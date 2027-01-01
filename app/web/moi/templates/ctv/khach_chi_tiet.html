@@ -1,0 +1,15 @@
+{% extends "ctv/base.html" %}
+{% block body %}
+<div class="k-head"><div><a class="k-back" href="/partner/customers">{{ I('right', 'ico sm') }}Khách hàng</a><h1>{{ name }}</h1><p>{% if u.telegram_username %}@{{ u.telegram_username }} · {% endif %}ID {{ u.telegram_user_id }} · số dư <b class="num">{{ balance|vnd }}</b></p></div></div>
+<div class="k-grid2">
+<section class="k-panel"><div class="k-ph"><div><h2>Cộng hoặc trừ số dư</h2></div></div><form class="k-pb k-form" method="post" action="/partner/customers/{{ u.id }}/wallet">{{ hidden() }}
+  <div class="k-field"><label for="v-tien">Số tiền (đ)</label><input class="k-in" id="v-tien" type="number" data-tien name="amount_vnd" min="-100000000" max="100000000" placeholder="100000 hoặc -50000" required></div>
+  <div class="k-field"><label for="v-ly">Lý do</label><input class="k-in" id="v-ly" name="reason" minlength="3" maxlength="500" required placeholder="Ví dụ: bảo hành đơn DH…"></div>
+  <button class="btn primary" type="submit">Ghi số dư</button></form></section>
+<section class="k-panel"><div class="k-ph"><div><h2>Nhắn riêng</h2></div></div><form class="k-pb k-form" method="post" action="/partner/customers/{{ u.id }}/message">{{ hidden() }}
+  {% if bots %}<div class="k-field"><label for="m-bot">Gửi bằng bot</label><select id="m-bot" name="bot_instance_id">{% for b in bots %}<option value="{{ b.id }}">{{ b.display_name }}</option>{% endfor %}</select></div>
+  <div class="k-field"><label for="m-nd">Nội dung</label><textarea class="k-in" id="m-nd" name="message" minlength="2" maxlength="4000" required></textarea></div>
+  <button class="btn primary" type="submit">Gửi tin</button>{% else %}<p class="muted">Bot của bạn đang tắt nên chưa nhắn được.</p>{% endif %}</form></section></div>
+<section class="k-panel"><div class="k-ph"><div><h2>Biến động số dư</h2></div></div>{% if entries %}<table class="k-tbl few"><thead><tr><th>Lý do</th><th class="r">Số tiền</th><th class="r">Số dư sau</th></tr></thead><tbody>{% for e in entries %}<tr><td>{{ e.reason }}<small>{{ e.created_at|dt }}</small></td><td class="r" data-l="Số tiền"><b class="num">{{ '+' if e.amount_vnd > 0 }}{{ e.amount_vnd|vnd }}</b></td><td class="r" data-l="Số dư sau"><span class="num">{{ e.balance_after_vnd|vnd }}</span></td></tr>{% endfor %}</tbody></table>{% else %}<div class="k-empty"><b>Chưa có biến động</b></div>{% endif %}</section>
+<section class="k-panel"><div class="k-ph"><div><h2>Đơn hàng</h2></div></div>{% if orders %}<table class="k-tbl few"><thead><tr><th>Mã đơn</th><th>Hàng</th><th class="r">Thu</th><th>Trạng thái</th></tr></thead><tbody>{% for x in orders %}<tr><td><b>{{ x.o.order_code }}</b></td><td data-l="Hàng">{{ x.name }}</td><td class="r" data-l="Thu"><span class="num">{{ x.o.total_vnd|vnd }}</span></td><td data-l="Trạng thái">{{ pill(x.st[0], x.st[1]) }}</td></tr>{% endfor %}</tbody></table>{% else %}<div class="k-empty"><b>Chưa có đơn</b></div>{% endif %}</section>
+{% endblock %}

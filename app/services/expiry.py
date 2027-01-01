@@ -15,6 +15,7 @@ from app.models.bot_config import BotConfiguration
 from app.models.catalog import InventoryItem, InventoryStatus, Product
 from app.models.order import Order, OrderItem, OrderStatus
 from app.models.payment import PaymentStatus, ServiceWorkOrder, ServiceWorkStatus
+from app.services.orders import close_pending_order
 from app.services.run_window import pause, running
 from app.services.telegram_sender import send_for_bot_user
 
@@ -39,7 +40,8 @@ async def expire_due_orders(bot: Bot | None = None) -> int:
         )
         notifications: list[tuple] = []
         for order in orders:
-            order.status = OrderStatus.EXPIRED
+            if not await close_pending_order(session, order, OrderStatus.EXPIRED):
+                continue
             order.expiry_notified_at = now
             for attempt in order.payment_attempts:
                 if attempt.status == PaymentStatus.PENDING:
@@ -58,7 +60,7 @@ async def expire_due_orders(bot: Bot | None = None) -> int:
             )
             if service_work is not None:
                 service_work.status = ServiceWorkStatus.CANCELLED
-            # No admin notice for unpaid expiries.
+            # No admin notice for unpaid expiries (less noise).
             configuration = await session.scalar(
                 select(BotConfiguration).where(
                     BotConfiguration.bot_instance_id == order.bot_instance_id

@@ -121,7 +121,8 @@ async def payment_settings_page(request: Request, identity: Owner, session: Sess
                 .distinct()
             )
         )
-    stc = [a for a in accounts if a.provider_code == STC]
+    # tài khoản của CTV không bao giờ là tài khoản của shop, nhưng vẫn tính vào số đang bật
+    stc = [a for a in accounts if a.provider_code == STC and a.partner_id is None]
     chosen = next(
         (
             a
@@ -134,7 +135,7 @@ async def payment_settings_page(request: Request, identity: Owner, session: Sess
     )
     configured = bool(configuration and configuration.webhook_signature_encrypted)
     enabled = bool(configuration and configuration.is_enabled)
-    active = sum(a.is_enabled for a in stc)
+    active = sum(a.is_enabled for a in accounts if a.provider_code == STC)
     if not configured or not enabled:
         setup = ("warn", "Chưa xác nhận tự động: thêm tài khoản, dán API Signature rồi bật")
     elif active == 0:

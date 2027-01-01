@@ -6,9 +6,11 @@ import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import selectinload
 
+from app import ext
+from app.bot.i18n import t
 from app.core.security import decrypt_secret, encrypt_secret
 from app.db.session import SessionLocal
 from app.models.audit import AuditLog
@@ -20,8 +22,8 @@ from app.models.catalog import (
     ProductStatus,
     ProductType,
 )
-from app.models.order import Order, OrderItem, OrderStatus
-from app.models.organization import AdminNotification
+from app.models.order import Order, OrderItem, OrderSource, OrderStatus
+from app.models.organization import Partner, PartnerStatus
 from app.models.payment import Delivery, DeliveryStatus, LedgerEntryType, Wallet, WalletLedger
 from app.models.supplier import (
     SupplierConnection,
@@ -36,28 +38,37 @@ from app.services.bot_config import get_bot_configuration
 from app.services.bot_home import language_for
 from app.services.catalog import supplier_stock_state
 from app.services.notifications import queue_stock_added_notifications
+from app.services.partner_shop import (
+    MAIN_SHOP,
+    MainShopClient,
+    reconcile_main_shop_orders,
+    send_partner_alerts,
+)
 from app.services.run_window import pause, running, windowed
-from app.services.supplier_api import CustomApiClient, SupplierAPIError
+from app.services.shop_client import CUSTOM
+from app.services.supplier_api import SupplierAPIError
 from app.services.supplier_funds import (
     Shortage,
+    SupplierFundsError,
+    alert_low_balance,
+    alert_paid_short,
     alert_supplier_short,
+    ensure_supplier_funds,
+    sync_main_shop,
     problem_text,
+    refund_reason,
+    refunded_message,
     short_of_funds,
 )
-from app.services.supplier_kinds.kind_a import KindAClient
-from app.services.supplier_kinds.kind_b import KindBClient
-from app.services.supplier_kinds.kind_c import KindCClient
-from app.services.supplier_kinds.kind_d import KindDClient
-from app.services.supplier_kinds.kind_e import KindEClient
-from app.services.supplier_kinds.kind_f import KindFClient
-from app.services.supplier_kinds.kind_g import KindGClient
-from app.services.supplier_kinds.otp import OtpClient
 from app.services.telegram_sender import send_for_bot_user
 
 logger = logging.getLogger(__name__)
 STALE_CALL_AFTER = timedelta(minutes=3)
 # Nguồn từ chối rõ ràng (chưa mua gì): thử nguồn rẻ kế tiếp. Lỗi khác có thể đã trừ tiền → REVIEW.
 DEFINITE_REJECTIONS = {400, 402, 404, 409, 422}
+# API riêng của CTV theo giao thức /api/docs: khoá sai, bị cấm, gọi quá nhanh đều chặn trước khi mua
+CUSTOM_REJECTIONS = DEFINITE_REJECTIONS | {401, 403, 429}
+MAX_JOBS_PER_PARTNER = 2  # đơn chạy cùng lúc của một CTV: API chậm không chiếm hết lượt của CTV khác
 SOURCE_REFRESH_INTERVAL_SECONDS = 120
 _source_refresh_locks: dict[object, asyncio.Lock] = {}
 _source_refresh_attempts: dict[object, float] = {}
@@ -70,27 +81,14 @@ def _recently_checked(checked_at: datetime | None) -> bool:
     return datetime.now(UTC) - checked_at < timedelta(seconds=SOURCE_REFRESH_INTERVAL_SECONDS)
 
 
-CLIENTS = {
-    "CUSTOM": CustomApiClient,
-    "KIEU_A": KindAClient,
-    "KIEU_B": KindBClient,
-    "KIEU_C": KindCClient,
-    "KIEU_D": KindDClient,
-    "KIEU_E": KindEClient,
-    "KIEU_F": KindFClient,
-    "KIEU_G": KindGClient,
-    "KIEU_OTP": OtpClient,  # chỉ thuê số (otp_rental.py), không bán hàng trong kho
-}
-# E và G từ chối bán cao hơn giá đã đồng bộ; F dùng làm giá vốn khi đơn trả về không ghi tổng tiền
-WITH_EXPECTED_PRICE = ("KIEU_E", "KIEU_F", "KIEU_G")
-
-
 def supplier_client(provider_code: str, api_key: str, base_url: str | None = None):
-    """base_url: địa chỉ riêng của nguồn (SupplierConnection.base_url); nguồn API tùy chỉnh
-    bắt buộc phải có. Thêm kiểu API khác: viết client cùng các hàm rồi khai báo ở đây."""
-    client = CLIENTS.get(provider_code)
-    if client is not None:
-        return client(api_key, base_url=base_url)
+    """base_url: địa chỉ riêng của nguồn (SupplierConnection.base_url); None = địa chỉ viết sẵn.
+    Các kiểu nguồn khai báo ở app/ext.py."""
+    if provider_code == MAIN_SHOP:  # CTV lấy hàng của shop chính
+        return MainShopClient(api_key)
+    kind = ext.kind(provider_code)
+    if kind is not None:
+        return kind.client(api_key, base_url=base_url)
     raise SupplierAPIError("Nhà cung cấp chưa được hỗ trợ")
 
 
@@ -98,6 +96,64 @@ def retail_price_for_supplier(cost_vnd: int, mode: SupplierPricingMode, markup: 
     if mode == SupplierPricingMode.MANUAL:
         return None
     return cost_vnd + markup
+
+
+def dearer(mapping: SupplierProduct, item: OrderItem) -> bool:
+    """Lấy hàng ở nguồn này thì giá bán phải cao hơn giá khách đã đặt (nguồn đắt hơn nguồn lúc đặt).
+    Admin tự đặt giá bán (MANUAL) hoặc chỉ sửa tiền lãi thì không tính là đắt hơn."""
+    price = retail_price_for_supplier(
+        mapping.supplier_price_vnd, mapping.pricing_mode, mapping.markup
+    )
+    return (
+        price is not None
+        and price > item.unit_price_vnd
+        and mapping.supplier_price_vnd > (item.cost_price_vnd_snapshot or 0)
+    )
+
+
+async def save_price(session, product_id, quantity: int = 1) -> None:
+    """Gọi sau khi một lượt mua bị từ chối và đã rollback: ghi giá theo nguồn đang dùng, để khách
+    mở lại sản phẩm thấy đúng giá mới (số liệu nguồn vừa quá hạn thì chưa ai đổi giá)."""
+    try:
+        product = await session.get(Product, product_id, populate_existing=True)
+        if product is None:
+            return
+        try:  # số dư nguồn vừa đọc lại cũng mất theo rollback: đọc và ghi lại
+            await ensure_supplier_funds(session, product, min(max(quantity, 1), 99))
+        except SupplierFundsError:
+            pass
+        if product.product_type == ProductType.AUTO_STOCK:  # món giao tay chỉ cần ghi lại số dư
+            choices = await supplier_choices(session, product_id)
+            if choices:
+                await reprice_from_sources(session, product, choices[0][0])
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        logger.exception("Không ghi được giá mới của sản phẩm %s", product_id)
+
+
+async def price_withdrawn(session, item: OrderItem) -> bool:
+    """Nguồn theo giá cũ vừa báo giá đã đổi (checked_at bị xoá, chờ đồng bộ) và không còn nguồn nào
+    khác mua được: đừng thu tiền hay gọi lại nguồn đó."""
+    choices = await supplier_choices(session, item.product_id, item.quantity)
+    return any(m.checked_at is None for m, _ in choices) and all(
+        skip_reason(m, c, item.quantity) is not None for m, c in choices
+    )
+
+
+async def new_price(session, item: OrderItem) -> int | None:
+    """Giá mới mỗi món khi chỉ còn mua được ở nguồn đắt hơn giá khách đã đặt; giá bán của sản phẩm
+    cũng được cập nhật theo. Bằng giá cũ = nguồn đang bán chỉ không đủ số lượng của đơn.
+    None = vẫn mua được theo giá cũ, hoặc không nguồn nào mua được."""
+    usable = [
+        m for m, c in await supplier_choices(session, item.product_id, item.quantity)
+        if skip_reason(m, c, item.quantity) is None
+    ]
+    if not usable or any(not dearer(m, item) for m in usable):
+        return None
+    product = await session.get(Product, item.product_id)
+    await reprice_from_sources(session, product, usable[0])
+    return product.price_vnd
 
 
 async def apply_supplier_snapshot(session, connection, products, balance: int) -> tuple[int, int]:
@@ -114,8 +170,9 @@ async def apply_supplier_snapshot(session, connection, products, balance: int) -
             new_products.append(item)
             seen_ids.add(remote_id)
     connection.seen_external_product_ids = sorted(seen_ids)
-    connection.balance_vnd = balance
+    before, connection.balance_vnd = connection.balance_vnd, balance
     connection.balance_checked_at = now
+    await alert_low_balance(session, connection, before)
     connection.catalog_snapshot = [
         {"id": item.product_id, "name": item.name, "price": item.price_vnd, "stock": item.stock}
         | ({"description": item.description} if item.description else {})
@@ -123,7 +180,8 @@ async def apply_supplier_snapshot(session, connection, products, balance: int) -
     ]
     # Out-of-stock new listings are noise; they count as seen either way.
     in_stock = [item for item in new_products if item.stock > 0]
-    if previously_checked and in_stock:
+    # nguồn của CTV: không báo vào chuông của chủ shop
+    if previously_checked and in_stock and connection.partner_id is None:
         lines = [
             f"• {item.name} (mã {item.product_id}) · Giá nhập {item.price_vnd:,}đ · Tồn {item.stock}"
             for item in in_stock
@@ -152,7 +210,10 @@ async def apply_supplier_snapshot(session, connection, products, balance: int) -
         old_source_stock = mapping.supplier_stock
         mapping.supplier_stock = remote.stock if remote else 0
         mapping.checked_at = now
-        if remote is None:
+        if remote is None:  # nguồn gỡ món: hàng tự giao đổi sang giá nguồn kế tiếp luôn
+            product = await session.get(Product, mapping.product_id) if mapping.product_id else None
+            if product is not None and product.product_type == ProductType.AUTO_STOCK:
+                price_changes += await reprice_from_sources(session, product, mapping)
             continue
         mapping.external_name = remote.name
         mapping.supplier_price_vnd = remote.price_vnd
@@ -170,7 +231,7 @@ async def apply_supplier_snapshot(session, connection, products, balance: int) -
             and mapping.notify_on_restock
             and product.status == ProductStatus.ACTIVE
             and product.is_available
-            and remote.stock > old_source_stock
+            and old_source_stock <= 0 < remote.stock  # chỉ khi hết rồi có lại, không phải mỗi lần tăng
             # nhiều nguồn: chỉ nguồn bot đang dùng mới báo hàng về
             and getattr(await active_supplier_product(session, product.id), "id", None)
             == mapping.id
@@ -233,9 +294,9 @@ async def refresh_category_suppliers(session, category_id, partner_id=None) -> N
                 logger.exception("Không cập nhật được tồn nguồn khi mở danh mục %s", category_id)
 
 
-async def last_source(session, product_id, exclude_job_id=None) -> SupplierOrder | None:
-    """Đơn nguồn mua thành công gần nhất của sản phẩm: bằng giá thì giữ nguồn này, khác thì báo."""
-    query = (
+async def last_source(session, product_id) -> SupplierOrder | None:
+    """Đơn nguồn mua thành công gần nhất của sản phẩm: bằng giá thì giữ nguồn này."""
+    return await session.scalar(
         select(SupplierOrder)
         .join(OrderItem, OrderItem.order_id == SupplierOrder.order_id)
         .where(
@@ -245,9 +306,6 @@ async def last_source(session, product_id, exclude_job_id=None) -> SupplierOrder
         .order_by(SupplierOrder.completed_at.desc())
         .limit(1)
     )
-    if exclude_job_id is not None:
-        query = query.where(SupplierOrder.id != exclude_job_id)
-    return await session.scalar(query)
 
 
 def skip_reason(mapping: SupplierProduct, connection, quantity: int = 1) -> str | None:
@@ -262,9 +320,22 @@ def skip_reason(mapping: SupplierProduct, connection, quantity: int = 1) -> str 
     return "hết hàng" if state.reason == "Nguồn đã hết hàng" else state.reason.lower()
 
 
+def source_rank(mapping: SupplierProduct, connection, quantity: int = 1) -> tuple[bool, bool]:
+    """Nhỏ = dùng trước: mua được, rồi còn hàng nhưng thiếu tiền, rồi hết hàng/không dùng được.
+    Nguồn thiếu tiền vẫn góp tồn hiện cho khách, nên giá cũng theo nó, không theo nguồn hết."""
+    out = supplier_stock_state(mapping, connection).purchasable < quantity
+    return skip_reason(mapping, connection, quantity) is not None, out
+
+
+def source_order(mapping: SupplierProduct, manual: bool) -> tuple:
+    """Thứ tự giữa các nguồn cùng hạng: rẻ nhất trước, hoặc theo thứ tự admin xếp tay."""
+    price, place = mapping.supplier_price_vnd, mapping.priority
+    return (place, price) if manual else (price, place)
+
+
 async def supplier_choices(session, product_id, quantity: int = 1) -> list[tuple]:
-    """Các nguồn đang bật của một sản phẩm tự giao, theo thứ tự bot sẽ dùng: nguồn dùng được trước,
-    theo thứ tự ưu tiên admin xếp (đắt hơn vẫn dùng khi nguồn trên hết hàng), rồi nguồn còn lại."""
+    """Các nguồn đang bật của một sản phẩm tự giao, theo thứ tự bot sẽ dùng: nguồn dùng được trước
+    (rẻ nhất, hoặc theo thứ tự xếp tay), rồi nguồn còn hàng nhưng thiếu tiền, rồi nguồn còn lại."""
     rows = [
         tuple(row)
         for row in await session.execute(
@@ -277,19 +348,23 @@ async def supplier_choices(session, product_id, quantity: int = 1) -> list[tuple
                 SupplierProduct.is_enabled.is_(True),
                 SupplierConnection.is_enabled.is_(True),
                 SupplierConnection.api_key_encrypted.is_not(None),
+                # hàng của ai chỉ mua bằng nguồn (và ví) của người đó
+                SupplierConnection.partner_id.is_not_distinct_from(Product.partner_id),
             )
         )
     ]
     if len(rows) < 2:
         return rows
+    manual = bool(
+        await session.scalar(select(Product.manual_source_order).where(Product.id == product_id))
+    )
     last = await last_source(session, product_id)
     keep = last.supplier_product_id if last else None  # cùng hạng, bằng giá: giữ món mua lần trước
     return sorted(
         rows,
         key=lambda row: (
-            skip_reason(row[0], row[1], quantity) is not None,
-            row[0].priority,
-            row[0].supplier_price_vnd,
+            source_rank(row[0], row[1], quantity),
+            source_order(row[0], manual),
             row[0].id != keep,
             str(row[0].id),
         ),
@@ -297,21 +372,60 @@ async def supplier_choices(session, product_id, quantity: int = 1) -> list[tuple
 
 
 def offer_stock(choices: list[tuple]) -> int:
-    """Tồn hiện cho khách: tồn lớn nhất của MỘT nguồn (mỗi đơn chỉ mua ở một nguồn). Nguồn thiếu
-    tiền chỉ tính khi không nguồn nào khác có hàng (khách đặt khi đó được báo bot gặp sự cố)."""
-    stocks = [(supplier_stock_state(m, c).purchasable, m, c) for m, c in choices]
-    funded = [n for n, m, c in stocks if n and not short_of_funds(c, m.supplier_price_vnd)]
-    return max(funded or [n for n, _, _ in stocks], default=0)
+    """Tồn hiện cho khách: tồn của nguồn đang dùng, vì giá bán đang theo nguồn đó. Nguồn thiếu tiền
+    chỉ đứng đầu khi không nguồn nào mua được (khách vẫn đặt được, xem supplier_funds)."""
+    return supplier_stock_state(*choices[0]).purchasable if choices else 0
 
 
-def lead_by_product(mappings, connections: dict) -> dict:
+def buyable_stock(choices: list[tuple]) -> int:
+    """Số mua được ngay ở nguồn đang dùng: tồn của nguồn, chặn theo số tiền trong ví nguồn. Cho API
+    đại lý: bot của họ thu tiền khách trước rồi mới đặt, nên không báo còn món mình chưa mua nổi."""
+    if not choices:
+        return 0
+    mapping, connection = choices[0]
+    stock = supplier_stock_state(mapping, connection).purchasable
+    if short_of_funds(connection, mapping.supplier_price_vnd, stock):
+        stock = connection.balance_vnd // mapping.supplier_price_vnd
+    return stock
+
+
+def _not_above(pick: SupplierProduct, lead: SupplierProduct) -> bool:
+    """Giá bán tự tính theo nguồn pick không cao hơn theo nguồn lead."""
+    prices = [
+        retail_price_for_supplier(m.supplier_price_vnd, m.pricing_mode, m.markup)
+        for m in (pick, lead)
+    ]
+    return None not in prices and prices[0] <= prices[1]
+
+
+async def quantity_cap(session, product_id, quantity: int) -> int | None:
+    """Số lượng nhiều hơn nguồn đang dùng bán được thì đơn phải mua ở nguồn đắt hơn trong khi khách
+    trả theo giá nguồn rẻ: trả về số tối đa mua được ở nguồn đang dùng. None = mua được."""
+    if quantity < 2:
+        return None
+    choices = await supplier_choices(session, product_id)
+    if len(choices) < 2:
+        return None
+    lead = choices[0][0]
+    pick, connection = (await supplier_choices(session, product_id, quantity))[0]
+    if (
+        pick.id == lead.id
+        or pick.supplier_price_vnd <= lead.supplier_price_vnd
+        or _not_above(pick, lead)
+        or skip_reason(pick, connection, quantity) is not None
+    ):
+        return None
+    return buyable_stock(choices)
+
+
+def lead_by_product(mappings, connections: dict, manual: set) -> dict:
     """Nguồn đứng đầu của mỗi sản phẩm cho các trang danh sách: cùng thứ tự supplier_choices;
-    nguồn tắt chỉ đứng đầu khi không có nguồn bật."""
+    nguồn tắt chỉ đứng đầu khi không có nguồn bật. manual: id các sản phẩm xếp tay."""
 
     def rank(m):
         c = connections.get(m.supplier_id)
         on = bool(m.is_enabled and c and c.is_enabled and c.api_key_encrypted)
-        return (not on, skip_reason(m, c) is not None, m.priority, m.supplier_price_vnd, str(m.id))
+        return (not on, source_rank(m, c), source_order(m, m.product_id in manual), str(m.id))
 
     lead = {}
     for mapping in sorted(mappings, key=rank):
@@ -326,23 +440,37 @@ async def active_supplier_product(session, product_id, quantity: int = 1):
 
 
 async def reprice_from_sources(session, product: Product, mapping: SupplierProduct) -> bool:
-    """Giá nhập (và giá bán nếu tự tính = giá nhập + tiền lãi) theo nguồn bot sẽ mua: nguồn trên
-    hết hàng thì giá bán nhảy theo nguồn kế tiếp, lãi giữ nguyên. Không nguồn nào bật (vd tắt tự
-    mua): theo nguồn ưu tiên nhất còn hàng, để giá nhập luôn khớp giá nguồn mới nhất."""
-    lead = await active_supplier_product(session, product.id)
-    if lead is None:
+    """Giá nhập (và giá bán nếu tự tính = giá nhập + tiền lãi của nguồn) theo nguồn bot sẽ mua:
+    nguồn đó hết hàng thì giá nhảy theo nguồn kế tiếp. Không nguồn nào bật (vd tắt tự mua): theo
+    nguồn đầu tiên còn hàng, để giá nhập luôn khớp giá nguồn mới nhất.
+    Nhiều nguồn mà đều hết hàng: giữ giá gần nhất lúc còn hàng, không nhảy theo nguồn nào."""
+    choices = await supplier_choices(session, product.id)
+    if choices:
+        links = [m for m, _ in choices]
+        lead = links[0]
+        sold_out = len(choices) > 1 and offer_stock(choices) < 1
+    else:
         links = list(await session.scalars(
             select(SupplierProduct).where(SupplierProduct.product_id == product.id)
         ))
         lead = min(
             links,
-            key=lambda m: (m.supplier_stock < 1, m.priority, m.supplier_price_vnd, str(m.id)),
+            key=lambda m: (
+                m.supplier_stock < 1, source_order(m, bool(product.manual_source_order)), str(m.id)
+            ),
             default=mapping,
         )
-    product.cost_price_vnd = lead.supplier_price_vnd
-    new_price = retail_price_for_supplier(
-        lead.supplier_price_vnd, lead.pricing_mode, lead.markup_value
-    )
+        sold_out = len(links) > 1 and lead.supplier_stock < 1
+    markup = lead.markup
+    if sold_out and product.cost_price_vnd:
+        # lãi của nguồn đang giữ giá (nguồn có đúng giá nhập đó), không phải của nguồn đứng đầu
+        kept = {m.markup for m in links if m.supplier_price_vnd == product.cost_price_vnd}
+        kept = kept or {m.markup for m in links}
+        now = product.price_vnd - product.cost_price_vnd
+        markup = next(iter(kept)) if len(kept) == 1 else now
+    else:
+        product.cost_price_vnd = lead.supplier_price_vnd
+    new_price = retail_price_for_supplier(product.cost_price_vnd, lead.pricing_mode, markup)
     if new_price is not None and new_price != product.price_vnd:
         old_price = product.price_vnd
         product.price_vnd = new_price
@@ -357,6 +485,51 @@ async def reprice_from_sources(session, product: Product, mapping: SupplierProdu
         )
         return True
     return False
+
+
+async def set_balance(session, connection: SupplierConnection, balance: int) -> None:
+    """Ghi số dư mới của nguồn; món nào vừa thành thiếu tiền (hoặc đủ lại) thì đổi nguồn và giá bán
+    ngay, khỏi chờ lần đồng bộ sau. Ví nguồn dùng chung nên xét mọi sản phẩm của nguồn đó."""
+    mappings = list(
+        await session.scalars(
+            select(SupplierProduct).where(
+                SupplierProduct.supplier_id == connection.id,
+                SupplierProduct.product_id.is_not(None),
+                SupplierProduct.is_enabled.is_(True),
+            )
+        )
+    )
+    was = {m.id: short_of_funds(connection, m.supplier_price_vnd) for m in mappings}
+    before, connection.balance_vnd = connection.balance_vnd, balance
+    await alert_low_balance(session, connection, before)
+    await session.flush()
+    for mapping in mappings:
+        if short_of_funds(connection, mapping.supplier_price_vnd) == was[mapping.id]:
+            continue
+        product = await session.get(Product, mapping.product_id)
+        if product is not None:
+            await reprice_from_sources(session, product, mapping)
+
+
+async def _recheck_balance(mapping_id) -> None:
+    """Nguồn vừa từ chối vì thiếu tiền: số dư đã lưu sai, hỏi lại rồi đổi nguồn cho mọi món."""
+    try:
+        async with SessionLocal() as session:
+            mapping = await session.get(SupplierProduct, mapping_id)
+            connection = mapping and await session.get(SupplierConnection, mapping.supplier_id)
+            if connection is None:
+                return
+            async with supplier_client(
+                connection.provider_code,
+                decrypt_secret(connection.api_key_encrypted),
+                connection.base_url,
+            ) as client:
+                balance = await client.balance()
+            connection.balance_checked_at = datetime.now(UTC)
+            await set_balance(session, connection, balance)
+            await session.commit()
+    except Exception:  # chỉ để đổi giá sớm hơn: lỗi thì lần đồng bộ sau tự làm
+        logger.warning("Không đọc lại được số dư nguồn của món %s", mapping_id)
 
 
 async def queue_supplier_order(session, order: Order, mapping: SupplierProduct) -> None:
@@ -390,9 +563,14 @@ async def _mark_review(job_id, reason: str, supplier_code: str | None = None) ->
             bot_instance_id=order.bot_instance_id,
             category="ORDER",
             severity="ERROR",
-            title=f"Cần kiểm tra đơn nguồn {order.order_code}",
+            title=(
+                f"Cần kiểm tra đơn {order.order_code}" if order.partner_id
+                else f"Cần kiểm tra đơn nguồn {order.order_code}"
+            ),
             message=(
-                "Không rõ nhà cung cấp đã trừ ví hay giao tài khoản. "
+                "Chưa rõ kết quả lấy hàng cho đơn này. Xem mục Đơn hàng để xử lý."
+                if order.partner_id
+                else "Không rõ nhà cung cấp đã trừ ví hay giao tài khoản. "
                 "Kiểm tra lịch sử API trước khi xử lý."
             ),
             entity_type="order",
@@ -404,37 +582,46 @@ async def _mark_review(job_id, reason: str, supplier_code: str | None = None) ->
 def rejection_cause(status_code: int | None) -> str:
     """Why a definite rejection happened, only as far as the HTTP status proves it.
 
-    402 = wallet too short; 409 = just sold out. Sources use 400 for several reasons, so it (and
-    404/422) stays "unclear" rather than guessed.
+    402 = wallet too short; 409 = just sold out. Some sources use 400 for "no stock", "bad
+    product" and "wallet too short" alike, so it (and 404/422) stays "unclear" rather than guessed.
     """
     return {402: "funds", 409: "stock"}.get(status_code, "unclear")
 
 
 async def _credit_wallet(session, order: Order, amount: int, key: str, reason: str) -> None:
-    wallet = await session.scalar(
-        select(Wallet)
+    # Cộng thẳng trong DB: SQLite không khoá dòng, hai lượt hoàn cùng lúc không đè số dư của nhau.
+    wallet_id = await session.scalar(
+        select(Wallet.id)
         .where(
             Wallet.user_id == order.user_id,
             Wallet.partner_id == order.partner_id
             if order.partner_id is not None
             else Wallet.partner_id.is_(None),
         )
-        .with_for_update()
+        .limit(1)
     )
-    if wallet is None:
+    row = (
+        await session.execute(
+            update(Wallet)
+            .where(Wallet.id == wallet_id)
+            .values(balance_vnd=Wallet.balance_vnd + amount, version=Wallet.version + 1)
+            .returning(Wallet.id, Wallet.balance_vnd)
+            .execution_options(synchronize_session="fetch")
+        )
+    ).first()
+    if row is None:
         wallet = Wallet(
-            user_id=order.user_id, partner_id=order.partner_id, balance_vnd=0, version=0
+            user_id=order.user_id, partner_id=order.partner_id, balance_vnd=amount, version=1
         )
         session.add(wallet)
         await session.flush()
-    wallet.balance_vnd += amount
-    wallet.version += 1
+        row = wallet.id, amount
     session.add(
         WalletLedger(
-            wallet_id=wallet.id,
+            wallet_id=row[0],
             entry_type=LedgerEntryType.REFUND,
             amount_vnd=amount,
-            balance_after_vnd=wallet.balance_vnd,
+            balance_after_vnd=row[1],
             idempotency_key=key,
             reason=reason,
             order_id=order.id,
@@ -442,85 +629,199 @@ async def _credit_wallet(session, order: Order, amount: int, key: str, reason: s
     )
 
 
-async def _refund_definite_failure(job_id, reason: str, cause: str = "unclear") -> None:
+async def _saved_shortage(session, product, quantity: int) -> Shortage | None:
+    """Theo số dư đã lưu: còn nguồn đủ hàng cho đơn mà nguồn nào như vậy cũng thiếu tiền."""
+    stocked = [
+        (m, c) for m, c in await supplier_choices(session, product.id, quantity)
+        if supplier_stock_state(m, c).purchasable >= quantity
+    ]
+    if not stocked or not all(
+        short_of_funds(c, m.supplier_price_vnd, quantity) for m, c in stocked
+    ):
+        return None
+    mapping, connection = stocked[0]
+    return Shortage(
+        supplier_id=connection.id,
+        supplier_name=connection.display_name,
+        store_id=connection.store_id,
+        product_name=product.name,
+        balance_vnd=connection.balance_vnd,
+        need_vnd=mapping.supplier_price_vnd * quantity,
+    )
+
+
+async def _bot_order_line(session, job_id) -> tuple | None:
+    """(đơn nguồn, sản phẩm, số lượng) của đơn đã trả tiền trên bot; None với đơn API đại lý, đơn đó
+    giữ cách xử lý cũ."""
+    job = await session.get(SupplierOrder, job_id)
+    order = await session.get(Order, job.order_id) if job is not None else None
+    if order is None or order.status != OrderStatus.PAID or order.source != OrderSource.TELEGRAM:
+        return None
+    product_id, quantity = await _order_line(session, order.id)
+    product = await session.get(Product, product_id) if product_id else None
+    return (job, product, quantity) if product is not None else None
+
+
+async def _short_before_buying(job_id) -> Shortage | None:
+    """Tiền khách vừa về, chưa gọi nguồn nào: hỏi lại số dư thật; vẫn thiếu ở mọi nguồn còn hàng thì
+    trả phần thiếu. Không rõ hoặc lỗi thì None, đơn đi mua như thường."""
+    try:
+        async with SessionLocal() as session:
+            line = await _bot_order_line(session, job_id)
+            if line is None or line[0].status != SupplierOrderStatus.PENDING:
+                return None
+            _, product, quantity = line
+            shortage = None
+            try:
+                await ensure_supplier_funds(session, product, quantity)
+            except SupplierFundsError as exc:
+                if any(
+                    supplier_stock_state(m, c).purchasable >= quantity
+                    for m, c in await supplier_choices(session, product.id, quantity)
+                ):
+                    shortage = exc.shortage
+            await session.commit()  # số dư vừa đọc lại
+            return shortage
+    except Exception:
+        logger.exception("Không kiểm được ví nguồn trước khi mua đơn nguồn %s", job_id)
+        return None
+
+
+async def _short_after_refusal(job_id, failed: "_Call", exc: SupplierAPIError) -> Shortage | None:
+    """Mọi nguồn đã từ chối hoặc bị bỏ qua: có phải còn hàng mà chỉ thiếu tiền không."""
+    if exc.price_changed:
+        return None
+    try:
+        async with SessionLocal() as session:
+            if await _bot_order_line(session, job_id) is None:
+                return None
+        if rejection_cause(exc.status_code) == "unclear":  # có nguồn báo 400 cả khi ví thiếu tiền
+            await _recheck_balance(failed.mapping_id)
+        async with SessionLocal() as session:
+            _, product, quantity = await _bot_order_line(session, job_id)
+            return await _saved_shortage(session, product, quantity)
+    except Exception:
+        logger.exception("Không xem lại được ví nguồn của đơn nguồn %s", job_id)
+        return None
+
+
+async def _refund_definite_failure(
+    job_id, reason: str, cause: str = "unclear", status=SupplierOrderStatus.CALLING,
+    shortage: Shortage | None = None,
+) -> None:
     """An explicit supplier rejection means no external purchase was made.
 
     The customer is refunded to the bot wallet either way. Only a real sell-out ("stock") is
-    reported as out of stock; "funds" and "unclear" tell the customer the bot has a problem, and
-    "funds" also alerts the admin to top up the source.
+    reported as out of stock; "unclear" tells the customer the bot has a problem; "funds" tells
+    them the money is in their balance and to message the shop, and the admin gets one alert with
+    the whole order (shortage: số liệu đã biết, không có thì theo nguồn của đơn).
+    Chỉ còn nguồn đắt hơn giá đã trả thì dù nguyên nhân nào cũng báo khách giá mới và mời đặt lại ("price": chưa gọi nguồn nào).
+    status: trạng thái đơn nguồn phải đang có; nơi khác đã nhận hoặc đã hoàn thì thôi.
     """
     async with SessionLocal() as session:
-        job = await session.scalar(
-            select(SupplierOrder).where(SupplierOrder.id == job_id).with_for_update()
+        claimed = await session.scalar(
+            update(SupplierOrder)
+            .where(SupplierOrder.id == job_id, SupplierOrder.status == status)
+            .values(status=SupplierOrderStatus.OUT_OF_STOCK, last_error=reason[:500])
+            .returning(SupplierOrder.id)
         )
-        if job is None or job.status != SupplierOrderStatus.CALLING:
+        if claimed is None:
+            await session.rollback()
             return
+        job = await session.get(SupplierOrder, job_id)
         order = await session.scalar(
             select(Order).where(Order.id == job.order_id).with_for_update()
         )
         if order is None or order.status != OrderStatus.PAID:
+            await session.rollback()
             return
+        item = await session.scalar(
+            select(OrderItem).where(OrderItem.order_id == order.id).limit(1)
+        )
+        product = await session.get(Product, item.product_id) if item and item.product_id else None
+        if product is not None:  # ví ở shop chính: theo số thật, như lúc quyết định hoàn
+            await sync_main_shop(
+                session, await supplier_choices(session, product.id, item.quantity)
+            )
+        price = await new_price(session, item) if product is not None else None
+        if price is not None and price > item.unit_price_vnd:
+            cause_shown = "price"
+        elif price is not None or cause == "price":
+            cause_shown = "stock"  # nguồn giá cũ hết hàng hoặc không đủ số lượng
+        else:
+            cause_shown = cause
         await _credit_wallet(
             session, order, order.total_vnd, f"supplier-unavailable:{order.id}",
-            f"Hết hàng, hoàn tiền · {order.order_code}",  # khách/đại lý thấy dòng này
+            # khách/đại lý thấy dòng này
+            refund_reason(order) if cause_shown == "funds"
+            else f"{'Giá vừa đổi' if cause_shown == 'price' else 'Hết hàng'}, hoàn tiền"
+            f" · {order.order_code}",
         )
         order.status = OrderStatus.PAID_OUT_OF_STOCK
-        job.status = SupplierOrderStatus.OUT_OF_STOCK
-        job.last_error = reason[:500]
-        await add_admin_notification(
-            session,
-            store_id=order.store_id,
-            bot_instance_id=order.bot_instance_id,
-            category="PAYMENT",
-            severity="ERROR",
-            title=f"Đã hoàn vào ví {order.order_code}",
-            message=(
-                f"Nhà cung cấp từ chối giao hàng ({reason[:200]}); "
-                f"đã cộng {order.total_vnd:,}đ vào ví khách. "
-                + (
-                    "Ví nguồn không đủ tiền: hãy nạp thêm ở nhà cung cấp."
-                    if cause == "funds"
-                    else "Nếu do ví nguồn hết tiền, hãy nạp thêm ở nhà cung cấp."
-                )
-            ),
-            entity_type="order",
-            entity_id=order.id,
-        )
-        if cause == "funds":
-            supplier = await session.get(SupplierConnection, job.supplier_id)
-            mapping = await session.get(SupplierProduct, job.supplier_product_id)
-            product_name = await session.scalar(
-                select(OrderItem.product_name_snapshot)
-                .where(OrderItem.order_id == order.id)
-                .limit(1)
-            )
-            try:  # never let the alert undo the refund
-                async with session.begin_nested():
-                    await alert_supplier_short(
-                        session,
-                        Shortage(
-                            supplier_id=job.supplier_id,
-                            supplier_name=supplier.display_name if supplier else "Nhà cung cấp",
-                            store_id=order.store_id,
-                            product_name=product_name or order.order_code,
-                            balance_vnd=None,  # saved balance may be stale
-                            need_vnd=mapping.supplier_price_vnd if mapping else None,
-                        ),
-                        paid=True,
+        if cause_shown != "funds":
+            await add_admin_notification(
+                session,
+                store_id=order.store_id,
+                bot_instance_id=order.bot_instance_id,
+                category="PAYMENT",
+                severity="ERROR",
+                title=f"Đã hoàn vào ví {order.order_code}",
+                message=(
+                    f"Không lấy được hàng ({reason[:200]}); "
+                    f"đã cộng {order.total_vnd:,}đ vào ví khách."
+                    if order.partner_id
+                    else f"{reason[:200]}; đã cộng {order.total_vnd:,}đ vào ví khách."
+                    if cause == "price"
+                    else f"Nhà cung cấp từ chối giao hàng ({reason[:200]}); "
+                    f"đã cộng {order.total_vnd:,}đ vào ví khách. "
+                    + (
+                        "Ví nguồn không đủ tiền: hãy nạp thêm ở nhà cung cấp."
+                        if cause == "funds"
+                        else "Nếu do ví nguồn hết tiền, hãy nạp thêm ở nhà cung cấp."
                     )
-            except Exception:
-                logger.exception("Không tạo được cảnh báo nguồn thiếu số dư")
+                ),
+                entity_type="order",
+                entity_id=order.id,
+            )
+        if cause == "funds":
+            if shortage is None:
+                supplier = await session.get(SupplierConnection, job.supplier_id)
+                mapping = await session.get(SupplierProduct, job.supplier_product_id)
+                shortage = Shortage(
+                    supplier_id=job.supplier_id,
+                    supplier_name=supplier.display_name if supplier else "Nhà cung cấp",
+                    store_id=order.store_id,
+                    product_name=item.product_name_snapshot if item else order.order_code,
+                    balance_vnd=None,  # nguồn chỉ nói không đủ, số đã lưu có thể cũ
+                    need_vnd=mapping.supplier_price_vnd * (item.quantity if item else 1)
+                    if mapping else None,
+                )
+            if cause_shown == "funds":
+                await alert_paid_short(session, order, shortage)
+            else:  # khách đã được báo giá mới hoặc hết hàng: chỉ nhắc nạp nguồn này
+                try:  # never let the alert undo the refund
+                    async with session.begin_nested():
+                        await alert_supplier_short(session, shortage, paid=True)
+                except Exception:
+                    logger.exception("Không tạo được cảnh báo nguồn thiếu số dư")
         user = await session.get(User, order.user_id)
         configuration = await get_bot_configuration(session, order.bot_instance_id)
         language = await language_for(session, order.bot_instance_id, user)
+        markup = None
+        if cause_shown == "funds":
+            text, markup = await refunded_message(session, order)
         await session.commit()
         amount = f"{order.total_vnd:,}đ".replace(",", ".")
-        if cause == "stock":
+        if cause_shown == "price":
+            text = t(language, "price_changed_refunded").format(
+                order_code=order.order_code, amount=amount, price=_money(product.price_vnd)
+            )
+        elif cause_shown == "stock":
             text = (
                 f"Đơn <b>{order.order_code}</b>: sản phẩm vừa hết hàng. "
                 f"Đã cộng lại <b>{amount}</b> vào số dư bot của bạn."
             )
-        else:
+        elif cause_shown != "funds":
             text = problem_text(
                 language,
                 configuration.support_username if configuration else None,
@@ -533,12 +834,62 @@ async def _refund_definite_failure(job_id, reason: str, cause: str = "unclear") 
                 user_id=order.user_id,
                 fallback_chat_id=user.telegram_chat_id if user else None,
                 text=text,
+                reply_markup=markup,
             )
         except Exception:
             logger.warning("Không gửi được thông báo hoàn tiền cho đơn %s", order.order_code)
 
 
-async def process_supplier_orders() -> int:
+def _owned(partners: bool | None):
+    """Đơn nguồn của chủ shop (False), của các CTV (True), hoặc tất cả (None)."""
+    if partners is None:
+        return SupplierOrder.id.is_not(None)
+    orders = select(Order.id).where(
+        Order.partner_id.is_not(None) if partners else Order.partner_id.is_(None)
+    )
+    return SupplierOrder.order_id.in_(orders)
+
+
+async def process_job(job_id) -> bool:
+    """Mua cho một đơn PENDING (mỗi đơn chỉ một nơi nhận được, xem _claim). False = không nhận."""
+    if (shortage := await _short_before_buying(job_id)) is not None:
+        await _refund_definite_failure(
+            job_id, "Ví nguồn không đủ tiền, chưa gọi mua", "funds",
+            status=SupplierOrderStatus.PENDING, shortage=shortage,
+        )
+        return True
+    call = await _claim(job_id)
+    if call is None:
+        return False
+    tried: dict = {}  # nguồn đã từ chối rõ ràng → lý do, để thử nguồn kế
+    while call is not None:
+        try:
+            remote_order = await _buy(call)
+        except SupplierAPIError as exc:
+            definite = CUSTOM_REJECTIONS if call.provider_code == CUSTOM else DEFINITE_REJECTIONS
+            if exc.status_code not in definite:
+                await _mark_review(job_id, str(exc), getattr(exc, "order_code", None))
+                break
+            tried[call.mapping_id] = _rejected(exc)
+            if rejection_cause(exc.status_code) == "funds":
+                await _recheck_balance(call.mapping_id)
+            failed, call = call, await _switch(job_id, call, tried, exc)
+            if call is not None and rejection_cause(exc.status_code) == "funds":
+                await _alert_short(job_id, failed)
+            if call is None:
+                shortage = await _short_after_refusal(job_id, failed, exc)
+                cause = "funds" if shortage is not None else rejection_cause(exc.status_code)
+                await _refund_definite_failure(job_id, str(exc), cause, shortage=shortage)
+            continue
+        except Exception:
+            await _mark_review(job_id, "Phản hồi API không xác định")
+            break
+        await _finish(job_id, remote_order, call.quantity)
+        break
+    return True
+
+
+async def process_supplier_orders(partners: bool | None = None) -> int:
     cutoff = datetime.now(UTC) - STALE_CALL_AFTER
     async with SessionLocal() as session:
         stale = list(
@@ -547,6 +898,7 @@ async def process_supplier_orders() -> int:
                 .where(
                     SupplierOrder.status == SupplierOrderStatus.CALLING,
                     SupplierOrder.call_started_at <= cutoff,
+                    _owned(partners),
                 )
                 .limit(20)
             )
@@ -563,43 +915,50 @@ async def process_supplier_orders() -> int:
                     last_error="Gọi API bị gián đoạn; kiểm tra đơn tại nhà cung cấp",
                 )
             )
-        pending = list(
-            await session.scalars(
-                select(SupplierOrder.id)
-                .where(SupplierOrder.status == SupplierOrderStatus.PENDING)
+        pending = (
+            await session.execute(
+                select(SupplierOrder.id, Order.partner_id)
+                .join(Order, Order.id == SupplierOrder.order_id)
+                .where(SupplierOrder.status == SupplierOrderStatus.PENDING, _owned(partners))
                 .order_by(SupplierOrder.created_at)
-                .limit(10)
+                .limit(200 if partners else 10)
             )
-        )
+        ).all()
         await session.commit()
-    processed = 0
-    for job_id in pending:
-        call = await _claim(job_id)
-        if call is None:
-            continue
-        tried: dict = {}  # nguồn đã từ chối rõ ràng → lý do, để thử nguồn kế và báo đổi nguồn
-        while call is not None:
-            try:
-                remote_order = await _buy(call)
-            except SupplierAPIError as exc:
-                if exc.status_code not in DEFINITE_REJECTIONS:
-                    await _mark_review(job_id, str(exc), exc.order_code)
-                    break
-                tried[call.mapping_id] = _rejected(exc)
-                call = await _switch(job_id, call, tried, exc)
-                if call is None:
-                    await _refund_definite_failure(
-                        job_id, str(exc), rejection_cause(exc.status_code)
-                    )
-                continue
-            except Exception:
-                await _mark_review(job_id, "Phản hồi API không xác định")
-                break
-            await _finish(job_id, remote_order, call.quantity)
-            await _report_switch(job_id, tried)
-            break
-        processed += 1
-    return processed
+    if not partners:
+        processed = 0
+        for job_id, _ in pending:
+            processed += await process_job(job_id)
+        return processed
+    # CTV: mỗi người vài đơn, chạy song song để API chậm của người này không giữ đơn người khác
+    batch, count = [], {}
+    for job_id, partner_id in pending:
+        if count.get(partner_id, 0) < MAX_JOBS_PER_PARTNER and len(batch) < 10:
+            count[partner_id] = count.get(partner_id, 0) + 1
+            batch.append(job_id)
+    results = await asyncio.gather(*(process_job(x) for x in batch), return_exceptions=True)
+    for result in results:
+        if isinstance(result, Exception):
+            logger.error("Lỗi xử lý đơn CTV", exc_info=result)
+    return sum(result is True for result in results)
+
+
+async def reopen_review(job_id, order_id) -> int | None:
+    """REVIEW → CALLING để chốt kết quả đã biết chắc. Trả số lượng khách đặt; None = nơi khác đã
+    nhận."""
+    async with SessionLocal() as session:
+        claimed = await session.scalar(
+            update(SupplierOrder)
+            .where(SupplierOrder.id == job_id, SupplierOrder.status == SupplierOrderStatus.REVIEW)
+            .values(status=SupplierOrderStatus.CALLING, call_started_at=datetime.now(UTC))
+            .returning(SupplierOrder.id)
+        )
+        if claimed is None:
+            await session.rollback()
+            return None
+        _, quantity = await _order_line(session, order_id)
+        await session.commit()
+        return quantity
 
 
 @dataclass(frozen=True)
@@ -612,7 +971,7 @@ class _Call:
     external_id: object
     shop_order_id: str
     quantity: int
-    expected_price: int  # giá nguồn lúc đồng bộ gần nhất
+    expected_price: int  # last synced source price
 
 
 def _call_for(job, supplier, mapping, quantity: int) -> _Call:
@@ -622,7 +981,11 @@ def _call_for(job, supplier, mapping, quantity: int) -> _Call:
         provider_code=supplier.provider_code,
         key=decrypt_secret(supplier.api_key_encrypted),
         base_url=supplier.base_url,
-        external_id=str(mapping.external_product_id),
+        external_id=(
+            int(mapping.external_product_id)
+            if (kind := ext.kind(supplier.provider_code)) is not None and kind.integer_ids
+            else str(mapping.external_product_id)
+        ),
         shop_order_id=job.shop_order_id,
         quantity=quantity,
         expected_price=mapping.supplier_price_vnd,
@@ -642,7 +1005,8 @@ async def _order_line(session, order_id) -> tuple:
 
 async def _claim(job_id) -> _Call | None:
     """PENDING → CALLING, chọn nguồn ưu tiên nhất dùng được lúc này (giá/tồn/ví có thể đã đổi từ lúc
-    khách trả tiền). Không còn nguồn nào bật thì dùng nguồn đã ghi lúc trả tiền, kiểm như trước."""
+    khách trả tiền). Không còn nguồn nào bật thì dùng nguồn đã ghi lúc trả tiền, kiểm như trước.
+    Chỉ còn nguồn đắt hơn giá khách đã trả thì không mua: hoàn tiền, mời đặt lại theo giá mới."""
     async with SessionLocal() as session:
         claimed = await session.scalar(
             update(SupplierOrder)
@@ -663,10 +1027,22 @@ async def _claim(job_id) -> _Call | None:
             job.last_error = "Đơn nội bộ không còn ở trạng thái đã thanh toán"
             await session.commit()
             return None
-        product_id, quantity = await _order_line(session, order.id)
+        item = await session.scalar(
+            select(OrderItem).where(OrderItem.order_id == order.id).limit(1)
+        )
+        if item is None:
+            job.status = SupplierOrderStatus.REVIEW
+            job.last_error = "Đơn không có dòng sản phẩm"
+            await session.commit()
+            return None
+        product_id, quantity = item.product_id, item.quantity or 1
         choices = await supplier_choices(session, product_id, quantity) if product_id else []
+        if await sync_main_shop(session, choices):
+            await session.flush()
+            choices = await supplier_choices(session, product_id, quantity)
         if choices:
-            job.supplier_id, job.supplier_product_id = choices[0][1].id, choices[0][0].id
+            best = next((row for row in choices if not dearer(row[0], item)), choices[0])
+            job.supplier_id, job.supplier_product_id = best[1].id, best[0].id
         supplier = await session.get(SupplierConnection, job.supplier_id)
         mapping = await session.get(SupplierProduct, job.supplier_product_id)
         if supplier is None or not supplier.is_enabled or not supplier.api_key_encrypted:
@@ -674,23 +1050,39 @@ async def _claim(job_id) -> _Call | None:
             job.last_error = "Kết nối nhà cung cấp đã tắt hoặc thiếu khóa"
             await session.commit()
             return None
+        if supplier.partner_id != order.partner_id:  # không bao giờ mua bằng nguồn của người khác
+            job.status = SupplierOrderStatus.REVIEW
+            job.last_error = "Nguồn hàng không cùng chủ với đơn"
+            await session.commit()
+            return None
         if mapping is None:
             job.status = SupplierOrderStatus.REVIEW
             job.last_error = "Liên kết sản phẩm nguồn không còn tồn tại"
             await session.commit()
             return None
-        call = _call_for(job, supplier, mapping, quantity)
-        await session.commit()
-        return call
+        if (
+            not dearer(mapping, item)
+            and await new_price(session, item) is None
+            and not await price_withdrawn(session, item)
+        ):
+            call = _call_for(job, supplier, mapping, quantity)
+            await session.commit()
+            return call
+        await session.rollback()  # về PENDING: đổi trạng thái và hoàn tiền trong một giao dịch
+    await _refund_definite_failure(
+        job_id, "Chỉ còn mua được với giá nhập cao hơn lúc khách đặt", "price",
+        status=SupplierOrderStatus.PENDING,
+    )
+    return None
 
 
 async def _buy(call: _Call):
     async with supplier_client(call.provider_code, call.key, call.base_url) as client:
-        extra = (
-            {"expected_price": call.expected_price}
-            if call.provider_code in WITH_EXPECTED_PRICE
-            else {}
-        )
+        # Nguồn có expected_price: từ chối thay vì bán cao hơn giá đã đồng bộ, hoặc dùng làm giá
+        # vốn khi trả lời không ghi tổng tiền.
+        kind = ext.kind(call.provider_code)
+        wants_price = call.provider_code == MAIN_SHOP or (kind is not None and kind.expected_price)
+        extra = {"expected_price": call.expected_price} if wants_price else {}
         # One source order for all N, same key on every retry: never bought twice.
         return await client.create_order(
             call.external_id, call.shop_order_id, quantity=call.quantity, **extra
@@ -703,9 +1095,39 @@ def _rejected(exc: SupplierAPIError) -> str:
     return f"{text} ({exc.status_code})"
 
 
+async def _alert_short(job_id, failed: _Call) -> None:
+    """Nguồn từ chối vì thiếu tiền nhưng còn nguồn khác: vẫn nhắc nạp tiền, số dư đã lưu có thể sai."""
+    try:
+        async with SessionLocal() as session:
+            mapping = await session.get(SupplierProduct, failed.mapping_id)
+            job = await session.get(SupplierOrder, job_id)
+            order = await session.get(Order, job.order_id)
+            name = await session.scalar(
+                select(OrderItem.product_name_snapshot)
+                .where(OrderItem.order_id == order.id)
+                .limit(1)
+            )
+            await alert_supplier_short(
+                session,
+                Shortage(
+                    supplier_id=mapping.supplier_id,
+                    supplier_name=failed.supplier_name,
+                    store_id=order.store_id,
+                    product_name=name or order.order_code,
+                    balance_vnd=None,
+                    need_vnd=mapping.supplier_price_vnd,
+                ),
+                switched=True,
+            )
+            await session.commit()
+    except Exception:  # tin báo lỗi không được chặn việc mua ở nguồn kế
+        logger.exception("Không báo được nguồn thiếu tiền cho đơn nguồn %s", job_id)
+
+
 async def _switch(job_id, failed: _Call, tried: dict, exc: SupplierAPIError) -> _Call | None:
     """Nguồn vừa từ chối rõ ràng (chưa mua gì): chuyển đơn sang nguồn kế tiếp còn dùng được,
-    ngay trên dòng đơn nguồn này (mỗi đơn một dòng). None = hết nguồn để thử."""
+    ngay trên dòng đơn nguồn này (mỗi đơn một dòng). None = hết nguồn để thử, hoặc các nguồn còn
+    lại đắt hơn giá khách đã trả."""
     async with SessionLocal() as session:
         job = await session.scalar(
             select(SupplierOrder)
@@ -722,15 +1144,36 @@ async def _switch(job_id, failed: _Call, tried: dict, exc: SupplierAPIError) -> 
                 product = await session.get(Product, product_id) if product_id else None
                 if product is not None:  # giá bán nhảy theo nguồn kế tiếp ngay, khỏi chờ đồng bộ
                     await reprice_from_sources(session, product, failed_mapping)
-        nxt = next(
-            (
-                (m, c)
-                for m, c in await supplier_choices(session, product_id, quantity)
-                if m.id not in tried and skip_reason(m, c, quantity) is None
-            ),
-            None,
-        ) if product_id else None
+        if exc.price_changed:  # nguồn đã tăng giá: ngừng bán giá cũ tới lần đồng bộ sau
+            failed_mapping = await session.get(SupplierProduct, failed.mapping_id)
+            if failed_mapping is not None:
+                failed_mapping.checked_at = None
+                await session.flush()
+                product = await session.get(Product, product_id) if product_id else None
+                if product is not None:
+                    await reprice_from_sources(session, product, failed_mapping)
+        item = await session.scalar(
+            select(OrderItem).where(OrderItem.order_id == job.order_id).limit(1)
+        )
+        usable = [
+            (m, c)
+            for m, c in (await supplier_choices(session, product_id, quantity) if product_id else [])
+            if m.id not in tried and skip_reason(m, c, quantity) is None
+        ]
+        nxt = next((row for row in usable if not dearer(row[0], item)), None)
         if nxt is None:
+            if usable:  # còn nguồn đắt hơn: bỏ qua các nguồn vừa từ chối tới lần đồng bộ sau, để
+                for mapping_id in tried:  # khách đặt lại thấy giá mới, không gặp lại nguồn hỏng
+                    mapping = await session.get(SupplierProduct, mapping_id)
+                    connection = mapping and await session.get(
+                        SupplierConnection, mapping.supplier_id
+                    )
+                    # đã biết hết hàng / thiếu tiền cho đơn này thì thôi: đơn ít món có thể vẫn mua được
+                    if mapping is not None and skip_reason(mapping, connection, quantity) is None:
+                        mapping.checked_at = None
+                await session.flush()
+                product = await session.get(Product, product_id)
+                await reprice_from_sources(session, product, usable[0][0])
             await session.commit()
             return None
         mapping, supplier = nxt
@@ -757,93 +1200,6 @@ async def _switch(job_id, failed: _Call, tried: dict, exc: SupplierAPIError) -> 
 
 def _money(value: int) -> str:
     return f"{value:,}đ".replace(",", ".")
-
-
-def _margin_note(order, item, job) -> str:
-    """Tiền chênh: khách trả theo giá lúc đặt; nguồn đổi giữa chừng thì shop chịu phần chênh, lãi
-    đơn tính theo giá nhập thật (doanh thu/lãi trong báo cáo khớp số tiền đã chi)."""
-    if not job.actual_cost_vnd:
-        return ""
-    profit = item.unit_price_vnd * item.quantity - job.actual_cost_vnd
-    return f" Lãi đơn này {'-' if profit < 0 else ''}{_money(abs(profit))}."
-
-
-async def _report_switch(job_id, tried: dict) -> None:
-    """Đơn vừa mua ở nguồn khác lần mua trước của cùng sản phẩm → báo admin một lần mỗi lần đổi."""
-    try:
-        async with SessionLocal() as session:
-            job = await session.get(SupplierOrder, job_id)
-            if job is None or job.status != SupplierOrderStatus.COMPLETED:
-                return
-            order = await session.get(Order, job.order_id)
-            item = await session.scalar(
-                select(OrderItem).where(OrderItem.order_id == job.order_id).limit(1)
-            )
-            prev = await last_source(session, item.product_id, exclude_job_id=job.id)
-            if prev is None or prev.supplier_product_id == job.supplier_product_id:
-                return
-            old = await session.get(SupplierConnection, prev.supplier_id)
-            new = await session.get(SupplierConnection, job.supplier_id)
-            new_mapping = await session.get(SupplierProduct, job.supplier_product_id)
-            old_mapping = await session.get(SupplierProduct, prev.supplier_product_id)
-            if old_mapping is not None and old_mapping.product_id != item.product_id:
-                old_mapping = None  # món cũ đã bỏ liên kết khỏi sản phẩm này
-            old_name = old.display_name if old else "nguồn cũ"
-            new_name = new.display_name if new else "nguồn mới"
-            if prev.supplier_id == job.supplier_id:  # hai món của cùng một nguồn
-                old_name = f"{old_name} ({old_mapping.external_name if old_mapping else 'món cũ'})"
-                new_name = f"{new_name} ({new_mapping.external_name if new_mapping else 'món mới'})"
-            title = f"Đổi nguồn {item.product_name_snapshot}: {old_name} → {new_name}"
-            if await session.scalar(  # hai lượt chạy cùng lúc: lần đổi này đã báo rồi
-                select(AdminNotification.id)
-                .where(
-                    AdminNotification.entity_type == "product_source",
-                    AdminNotification.entity_id == item.product_id,
-                    AdminNotification.title == title[:180],
-                    AdminNotification.created_at >= prev.completed_at,
-                )
-                .limit(1)
-            ):
-                return
-            if old_mapping is not None and old_mapping.id in tried:
-                reason = f"{old_name} {tried[old_mapping.id]}"
-            elif old_mapping is None or not old_mapping.is_enabled or old is None or not (
-                old.is_enabled and old.api_key_encrypted
-            ):
-                reason = f"{old_name} đã tắt hoặc bỏ liên kết"
-            elif why := skip_reason(old_mapping, old, item.quantity):
-                reason = f"{old_name} {why}"
-            elif new_mapping and new_mapping.priority < old_mapping.priority:
-                reason = f"{new_name} xếp ưu tiên trên {old_name}"
-            elif (
-                new_mapping and new_mapping.priority == old_mapping.priority
-                and new_mapping.supplier_price_vnd < old_mapping.supplier_price_vnd
-            ):  # cùng hạng ưu tiên: rẻ hơn đứng trước
-                reason = (
-                    f"{new_name} rẻ hơn ({_money(new_mapping.supplier_price_vnd)} so với "
-                    f"{_money(old_mapping.supplier_price_vnd)})"
-                )
-            else:
-                reason = f"{old_name} không dùng được lúc mua"
-            await add_admin_notification(
-                session,
-                store_id=order.store_id,
-                category="STOCK",
-                severity="WARNING",
-                title=title,
-                message=(
-                    f"Lý do: {reason}. Đơn {order.order_code} đã mua ở {new_name}"
-                    + (f", giá nhập {_money(job.actual_cost_vnd)}." if job.actual_cost_vnd else ".")
-                    + _margin_note(order, item, job)
-                    + " Các đơn sau mua theo thứ tự ưu tiên nguồn; giá bán tự theo nguồn đang dùng."
-                ),
-                entity_type="product_source",
-                entity_id=item.product_id,
-                to_telegram=True,
-            )
-            await session.commit()
-    except Exception:  # the order is already delivered: a failed report must not touch it
-        logger.exception("Không báo được đổi nguồn cho đơn nguồn %s", job_id)
 
 
 async def _finish(job_id, remote_order, quantity: int, already_sent: bool = False) -> None:
@@ -914,7 +1270,9 @@ async def _finish(job_id, remote_order, quantity: int, already_sent: bool = Fals
                 severity="WARNING",
                 title=f"Giao một phần đơn {order.order_code}: {got}/{quantity}",
                 message=(
-                    f"Nguồn chỉ giao {got}/{quantity} tài khoản; đã hoàn {refund_vnd:,}đ "
+                    f"Chỉ lấy được {got}/{quantity} tài khoản; đã hoàn {refund_vnd:,}đ vào ví khách."
+                    if order.partner_id
+                    else f"Nguồn chỉ giao {got}/{quantity} tài khoản; đã hoàn {refund_vnd:,}đ "
                     "vào ví khách. Kiểm tra ở nhà cung cấp xem có bị trừ tiền đủ "
                     f"{quantity} món không."
                 ),
@@ -927,13 +1285,15 @@ async def _finish(job_id, remote_order, quantity: int, already_sent: bool = Fals
             .with_for_update()
         )
         mapping = await session.get(SupplierProduct, job.supplier_product_id)
-        if supplier is not None and supplier.balance_vnd is not None:
-            supplier.balance_vnd = max(0, supplier.balance_vnd - remote_order.total_vnd)
         if mapping is not None:
             mapping.supplier_stock = max(0, mapping.supplier_stock - got)
             product = await session.get(Product, item.product_id) if item.product_id else None
             if mapping.supplier_stock < 1 and product is not None:  # vừa mua hết: giá theo nguồn kế
                 await reprice_from_sources(session, product, mapping)
+        if supplier is not None and supplier.balance_vnd is not None:  # ví vừa cạn: đổi giá luôn
+            await set_balance(
+                session, supplier, max(0, supplier.balance_vnd - remote_order.total_vnd)
+            )
         now = datetime.now(UTC)
         session.add(
             Delivery(
@@ -972,7 +1332,10 @@ class RecoverError(ValueError):
     pass
 
 
-LOOKUP_PROVIDERS = ("CUSTOM", "KIEU_A", "KIEU_B", "KIEU_G")  # client có order(mã): tra lại đơn đã mua
+def can_lookup(provider_code: str) -> bool:
+    """Nguồn có order(mã): tra lại được đơn đã mua."""
+    kind = ext.kind(provider_code)
+    return kind is not None and kind.lookup
 
 
 async def recover_review_order(
@@ -1109,11 +1472,48 @@ async def mark_review_sent_manually(order_id, actor: str) -> None:
         await session.commit()
 
 
-async def refresh_active_suppliers() -> None:
+async def _reprice_connection(connection_id) -> None:
+    """Nguồn không đồng bộ được: số liệu quá hạn thì bot thôi mua ở đó, giá bán phải đổi theo."""
+    try:
+        async with SessionLocal() as session:
+            for mapping in list(
+                await session.scalars(
+                    select(SupplierProduct).where(
+                        SupplierProduct.supplier_id == connection_id,
+                        SupplierProduct.product_id.is_not(None),
+                    )
+                )
+            ):
+                product = await session.get(Product, mapping.product_id)
+                if product is not None and product.product_type == ProductType.AUTO_STOCK:
+                    await reprice_from_sources(session, product, mapping)
+            await session.commit()
+    except Exception:
+        logger.exception("Không đổi được giá theo nguồn %s", connection_id)
+
+
+async def refresh_active_suppliers(partners: bool | None = None) -> None:
+    """partners: False = nguồn của chủ shop, True = nguồn của CTV đang hoạt động, None = tất cả."""
     async with SessionLocal() as session:
         connections = list(
             await session.scalars(
-                select(SupplierConnection).where(SupplierConnection.api_key_encrypted.is_not(None))
+                select(SupplierConnection)
+                .outerjoin(Partner, Partner.id == SupplierConnection.partner_id)
+                .where(
+                    SupplierConnection.api_key_encrypted.is_not(None),
+                    or_(
+                        SupplierConnection.partner_id.is_(None),
+                        and_(
+                            Partner.status == PartnerStatus.ACTIVE,
+                            SupplierConnection.is_enabled.is_(True),
+                        ),
+                    ),
+                    *(
+                        [] if partners is None
+                        else [SupplierConnection.partner_id.is_not(None)] if partners
+                        else [SupplierConnection.partner_id.is_(None)]
+                    ),
+                )
             )
         )
     for connection in connections:
@@ -1149,22 +1549,40 @@ async def refresh_active_suppliers() -> None:
                     await session.commit()
             except Exception:
                 logger.exception("Không cập nhật được tồn nguồn của nhà cung cấp %s", connection.id)
+                await _reprice_connection(connection.id)
 
 
-async def run_supplier_worker() -> None:
+async def _supplier_loop(partners: bool) -> None:
     last_refresh = datetime.min.replace(tzinfo=UTC)
     if windowed() and datetime.now(UTC).minute % 5:
         # Cron starts a fresh run every minute: refresh the catalog only on every 5th minute.
         last_refresh = datetime.now(UTC)
+    refresh: asyncio.Task | None = None
     while running():
         try:
             if datetime.now(UTC) - last_refresh >= timedelta(minutes=5):
-                await refresh_active_suppliers()
                 last_refresh = datetime.now(UTC)
-            await process_supplier_orders()
+                if not partners:
+                    await refresh_active_suppliers(partners=False)
+                    last_refresh = datetime.now(UTC)
+                elif refresh is None or refresh.done():
+                    # nhiều CTV, có API chậm: đồng bộ chạy bên cạnh, không giữ đơn đã trả tiền
+                    refresh = asyncio.create_task(refresh_active_suppliers(partners=True))
+            await process_supplier_orders(partners)
+            if partners:
+                await reconcile_main_shop_orders()
+                await send_partner_alerts()
         except Exception:
             logger.exception("Xử lý đơn nhà cung cấp thất bại")
         await pause(8)
+    if refresh is not None and not refresh.done():
+        refresh.cancel()
+        await asyncio.gather(refresh, return_exceptions=True)
+
+
+async def run_supplier_worker() -> None:
+    """Hai vòng riêng: API chậm hay hỏng của một CTV không làm trễ đơn của chủ shop."""
+    await asyncio.gather(_supplier_loop(False), _supplier_loop(True))
 
 
 async def run_supplier_catalog_monitor() -> None:

@@ -1,0 +1,6 @@
+{% extends "ctv/base.html" %}
+{% block body %}
+<div class="k-head"><div><h1>Menu</h1><p>{{ account.username }}</p></div></div>
+<div class="k-menu"><nav aria-label="Trang khác">{% for key, t, ic, h in KHAC %}<a href="{{ h }}">{{ I(ic) }}{{ t }}{{ I('right', 'ico sm go') }}</a>{% endfor %}</nav>
+<form method="post" action="/partner/dang-xuat">{{ hidden() }}<button class="btn ctv-full" type="submit">{{ I('logout', 'ico sm') }}Đăng xuất</button></form></div>
+{% endblock %}

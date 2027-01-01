@@ -1,6 +1,6 @@
-"""Trang chủ chung cho mọi bot của cửa hàng (dùng chung hết, chỉ khác ngôn ngữ).
+"""Trang chủ bot: bản chung cho mọi bot (stores.home_config), hoặc bản riêng của một bot.
 
-Lưu ở stores.home_config. Bot của đối tác/CTV vẫn dùng tin chào và bố cục riêng của bot đó.
+Bot cửa hàng dùng bản chung tới khi chủ shop lưu bản riêng (bot_instances.home_config, 25/12). Bot của đối tác/CTV vẫn dùng tin chào và bố cục riêng của bot đó.
 """
 
 import copy
@@ -185,7 +185,31 @@ async def home_for_bot(session: AsyncSession, bot: BotInstance) -> dict:
             select(BotConfiguration).where(BotConfiguration.bot_instance_id == bot.id)
         )
         return _merged(_from_bot_config(configuration))
+    if bot.home_config:
+        return _merged(bot.home_config)
     return await shared_home(session, bot.store_id)
+
+
+async def _set_support(session: AsyncSession, bot_ids, support: str) -> None:
+    """Tin báo lỗi, bảo hành, /support đọc username hỗ trợ ở cấu hình từng bot."""
+    await session.execute(
+        update(BotConfiguration)
+        .where(BotConfiguration.bot_instance_id.in_(bot_ids))
+        .values(support_username=support or None)
+    )
+
+
+async def save_bot_home(session: AsyncSession, bot: BotInstance, data: dict) -> dict:
+    """Lưu trang chủ riêng: từ đây sửa Trang chủ chung không đổi bot này."""
+    bot.home_config = clean_home(data)
+    await _set_support(session, [bot.id], bot.home_config["support"])
+    return bot.home_config
+
+
+async def use_shared_home(session: AsyncSession, bot: BotInstance) -> None:
+    bot.home_config = None
+    home = await shared_home(session, bot.store_id)
+    await _set_support(session, [bot.id], home["support"])
 
 
 async def save_shared_home(session: AsyncSession, store_id, data: dict) -> dict:
@@ -193,17 +217,14 @@ async def save_shared_home(session: AsyncSession, store_id, data: dict) -> dict:
     if store is None:
         raise ValueError("Không tìm thấy cửa hàng")
     store.home_config = clean_home(data)
-    # Username hỗ trợ dùng chung: ghi vào từng bot để tin báo lỗi, bảo hành, /support cũng dùng.
-    await session.execute(
-        update(BotConfiguration)
-        .where(
-            BotConfiguration.bot_instance_id.in_(
-                select(BotInstance.id).where(
-                    BotInstance.store_id == store_id, BotInstance.partner_id.is_(None)
-                )
-            )
-        )
-        .values(support_username=store.home_config["support"] or None)
+    await _set_support(
+        session,
+        select(BotInstance.id).where(
+            BotInstance.store_id == store_id,
+            BotInstance.partner_id.is_(None),
+            BotInstance.home_config.is_(None),  # bot có trang chủ riêng giữ username của nó
+        ),
+        store.home_config["support"],
     )
     return store.home_config
 

@@ -25,16 +25,17 @@ from app.models.catalog import (
 )
 from app.models.order import Order, OrderItem, OrderStatus
 from app.models.organization import BotInstance
-from app.models.payment import PaymentEvent, PaymentMatchStatus
+from app.models.payment import PaymentEvent
 from app.models.supplier import SupplierConnection, SupplierOrder, SupplierOrderStatus
 from app.models.user import User
 from app.models.warranty import WarrantyClaim, WarrantyStatus
 from app.services.admin_overview import supplier_balance_state
 from app.services.catalog import product_shop_state
 from app.services.payments import get_payment_configuration
-from app.services.revenue_summary import revenue_summary
+from app.services.revenue_summary import revenue_summary, shop_scope
 from app.web.moi import router
 from app.web.moi.core import VN, Owner, bot_rows, dt, render, scope_bot_id, vnd
+from app.web.moi.finance import NEED
 from app.web.moi.orders import order_state
 
 WEEKDAYS = ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"]
@@ -88,22 +89,23 @@ def month_table(days: dict[date, dict], year: int, today: date) -> dict:
 
 
 async def tasks_data(session: AsyncSession, shell_bots, now: datetime) -> dict:
-    sources = list(await session.scalars(select(SupplierConnection)))
+    sources = list(await session.scalars(
+        select(SupplierConnection).where(SupplierConnection.partner_id.is_(None))
+    ))
     low = [c for c in sources if supplier_balance_state(c, now).key == "low"]
     reconcile = int(
         await session.scalar(
-            select(func.count(PaymentEvent.id)).where(
-                PaymentEvent.match_status.in_(
-                    (PaymentMatchStatus.UNMATCHED, PaymentMatchStatus.AMOUNT_MISMATCH)
-                )
-            )
+            select(func.count(PaymentEvent.id)).where(PaymentEvent.match_status.in_(NEED))
         )
         or 0
     )
     api_review = int(
         await session.scalar(
-            select(func.count(SupplierOrder.id)).where(
-                SupplierOrder.status == SupplierOrderStatus.REVIEW
+            select(func.count(SupplierOrder.id))
+            .join(SupplierConnection, SupplierConnection.id == SupplierOrder.supplier_id)
+            .where(
+                SupplierOrder.status == SupplierOrderStatus.REVIEW,
+                SupplierConnection.partner_id.is_(None),
             )
         )
         or 0
@@ -221,7 +223,7 @@ async def overview(
     for w in week:
         w["bar"] = bar(w["r"], w["lai"], w["r"] * 100 / top)
 
-    scoped = (Order.bot_instance_id == bot_id,) if bot_id else ()
+    scoped = (shop_scope(bot_id),)  # đơn của khách CTV không tính vào shop
     day_start = datetime.combine(today, datetime.min.time(), VN).astimezone(UTC)
     counts = dict(
         (

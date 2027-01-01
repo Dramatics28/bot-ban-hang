@@ -5,11 +5,12 @@ Run: pytest tests/test_supplier_api.py
 
 import httpx
 import pytest
-from test_admin_moi import maker  # noqa: F401  (fixture maker)
 from test_admin_moi import client as shop_client
+from test_admin_moi import maker  # noqa: F401  (fixture maker)
 
-from app.services import supplier_api
-from app.services.supplier_api import CustomApiClient, SupplierAPIError
+from app.services import shop_client as supplier_api
+from app.services.shop_client import CustomApiClient
+from app.services.supplier_api import SupplierAPIError
 from app.services.supplier_orders import supplier_client
 
 URL = "https://nguon.example/api/v1"

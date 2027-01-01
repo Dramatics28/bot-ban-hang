@@ -9,6 +9,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app import ext
 from app.bot.i18n import local, user_language
 from app.models.catalog import (
     Category,
@@ -29,12 +30,29 @@ from app.models.user import User, UserStatus
 from app.services.admin_notifications import add_admin_notification, order_notification_text
 from app.services.catalog_icons import premium_html, premium_plain
 from app.services.payment_accounts import ready_vnd_account_for_bot
-from app.services.supplier_funds import ensure_supplier_funds
+from app.services.supplier_funds import (
+    SupplierFundsError,
+    alert_order_waiting,
+    ensure_supplier_funds,
+)
 from app.services.tenancy import get_default_context
+from app.services.warranty_time import warranty_label
 
 
 class OrderError(ValueError):
     pass
+
+
+class PriceChangedError(OrderError):
+    """Giá vừa tăng so với giá đang hiện cho khách; chưa tạo đơn."""
+
+
+def _price_changed(price_vnd: int) -> PriceChangedError:
+    amount = f"{price_vnd:,}đ".replace(",", ".")
+    return PriceChangedError(
+        f"Giá vừa đổi thành {amount} mỗi món. Bạn chưa bị trừ tiền, "
+        "hãy chọn lại sản phẩm để mua theo giá mới."
+    )
 
 
 MAX_PENDING_ORDERS_PER_USER = 3
@@ -51,6 +69,7 @@ def build_delivery_message(
     product_name: str,
     delivery_payload: str,
     warranty_days: int,
+    warranty_hours: int = 0,
     post_purchase_note: str = "",
     order_code: str = "",
     total_vnd: int = 0,
@@ -75,8 +94,8 @@ def build_delivery_message(
             f"<blockquote>{premium_html(post_purchase_note.strip())}</blockquote>"
         )
     footer = "👆 Chạm vào thông tin để sao chép. Lưu tin này, khi cần bảo hành gửi mã đơn cho shop."
-    if warranty_days > 0:
-        footer = f"🛡 Bảo hành <b>{warranty_days} ngày</b>\n" + footer
+    if warranty_days or warranty_hours:
+        footer = f"🛡 Bảo hành <b>{warranty_label(warranty_days, warranty_hours)}</b>\n" + footer
     sections.append(f"<i>{footer}</i>")
     return "\n\n".join(sections)
 
@@ -192,6 +211,22 @@ def build_delivery_caption(*, order_code: str, product_name: str, total_vnd: int
     )
 
 
+async def close_pending_order(session: AsyncSession, order: Order, status: OrderStatus) -> bool:
+    """Đổi trạng thái chỉ khi trong DB đơn vẫn chờ thanh toán. SQLite không khoá dòng khi đọc: khách
+    có thể vừa trả tiền xong, đừng ghi đè đơn đã trả thành huỷ hay hết hạn."""
+    closed = await session.scalar(
+        update(Order)
+        .where(Order.id == order.id, Order.status == OrderStatus.PENDING_PAYMENT)
+        .values(status=status)
+        .returning(Order.id)
+        .execution_options(synchronize_session=False)
+    )
+    if closed is None:
+        return False
+    order.status = status
+    return True
+
+
 async def cancel_pending_order(
     session: AsyncSession,
     order: Order,
@@ -201,7 +236,8 @@ async def cancel_pending_order(
     """Cancel an unpaid order and release every resource reserved for it."""
     if order.status != OrderStatus.PENDING_PAYMENT:
         return False
-    order.status = OrderStatus.CANCELLED
+    if not await close_pending_order(session, order, OrderStatus.CANCELLED):
+        return False
     for attempt in order.payment_attempts:
         if attempt.status == PaymentStatus.PENDING:
             attempt.status = PaymentStatus.CANCELLED
@@ -218,16 +254,23 @@ async def cancel_pending_order(
     )
     if service_work is not None and service_work.status == ServiceWorkStatus.WAITING_PAYMENT:
         service_work.status = ServiceWorkStatus.CANCELLED
-    # No admin notice: an unpaid order cancelled costs nothing.
+    # No admin notice: an unpaid order cancelled costs nothing (less noise).
     return True
 
 
 async def one_per_order(session: AsyncSession, product: Product) -> bool:
-    """Bot tự xử lý từng tài khoản: Link API, thuê OTP → mỗi đơn đúng 1.
-    Hàng giao tay (admin gửi kết quả) mua được nhiều."""
-    return product.product_type == ProductType.API_ACCOUNT or (
-        product.product_type == ProductType.MANUAL_SERVICE and product.otp_service_id is not None
-    )
+    """Bot tự xử lý từng tài khoản: Link API, thuê OTP, vài dịch vụ cắm thêm → mỗi đơn đúng 1.
+    Hàng giao tay thường (admin gửi kết quả) mua được nhiều."""
+    if product.product_type == ProductType.API_ACCOUNT:
+        return True
+    if product.product_type == ProductType.AUTO_STOCK:
+        return await ext.stock_kind_for(session, product.id) is not None
+    if product.product_type != ProductType.MANUAL_SERVICE:
+        return False
+    if product.otp_service_id is not None:
+        return True
+    found = await ext.service_for(session, product.id)
+    return found is not None and found[0].one_per_order
 
 
 async def create_pending_order(
@@ -238,8 +281,10 @@ async def create_pending_order(
     quantity: int = 1,
     bot_instance_id: uuid.UUID | None = None,
     reused_order_codes: list[str] | None = None,
+    service_input: str | None = None,  # dịch vụ hỏi trước khi trả tiền: nội dung đã kiểm tra
+    allow_short: bool = False,  # khách trả tiền từ ngoài vào: ví nguồn thiếu vẫn nhận đơn
 ) -> Order:
-    if not 1 <= quantity <= 99:
+    if quantity < 1 or (quantity > 99 and service_input is None):
         raise OrderError("Số lượng phải từ 1 đến 99")
     user = await session.scalar(select(User).where(User.id == user_id).with_for_update())
     if user is None or user.status != UserStatus.ACTIVE:
@@ -263,11 +308,25 @@ async def create_pending_order(
     if not product.is_available:
         raise OrderError("Sản phẩm hiện đang hết hàng")
     if product.product_type == ProductType.AUTO_STOCK:
+        if quantity > 1 and await ext.stock_kind_for(session, product.id):
+            raise OrderError("Sản phẩm này chỉ nhận 1 mỗi đơn")
         from app.services.catalog import get_stock_count
 
-        if await get_stock_count(session, product.id) < quantity:
+        stock = await get_stock_count(session, product.id)
+        if stock < quantity:
+            if stock > 0:
+                raise OrderError(f"Hiện chỉ mua được tối đa {stock} mỗi đơn")
             raise OrderError("Sản phẩm tạm hết hàng")
-    elif quantity > 1 and await one_per_order(session, product):
+        from app.services.supplier_orders import (
+            quantity_cap,
+            reprice_from_sources,
+            retail_price_for_supplier,
+            supplier_choices,
+        )
+
+        if (cap := await quantity_cap(session, product.id, quantity)) is not None:
+            raise OrderError(f"Hiện chỉ mua được tối đa {cap} mỗi đơn")
+    elif quantity > 1 and service_input is None and await one_per_order(session, product):
         raise OrderError("Sản phẩm này chỉ nhận 1 mỗi đơn")
     if product.product_type == ProductType.MANUAL_SERVICE:
         from app.models.supplier import SupplierProduct
@@ -277,7 +336,8 @@ async def create_pending_order(
                 SupplierProduct.product_id == product.id
             )
         )
-        if source_stock is not None and source_stock < quantity:
+        # service_input: số lượng tính theo đơn vị của dịch vụ, không phải số món
+        if source_stock is not None and source_stock < (1 if service_input else quantity):
             raise OrderError(
                 "Sản phẩm hiện đang hết hàng" if source_stock < 1 else "Sản phẩm không đủ hàng"
             )
@@ -294,8 +354,62 @@ async def create_pending_order(
     if selected_bot.partner_id != product.partner_id:
         raise OrderError("Sản phẩm không thuộc cửa hàng của bot này")
     unit_price_vnd = product.price_vnd
-    # Before any order or QR exists: a source wallet known to be short stops the sale here.
-    await ensure_supplier_funds(session, product, quantity)
+    found = (
+        await ext.service_for(session, product.id)
+        if product.product_type == ProductType.MANUAL_SERVICE
+        else None
+    )
+    if product.otp_service_id is not None and ext.otp_label() is None:
+        raise OrderError("Sản phẩm đang tạm ngưng, vui lòng quay lại sau")
+    asks_first = found is not None and found[0].asks_first
+    if asks_first != (service_input is not None):
+        raise OrderError("Phiên mua đã hết, hãy chọn lại sản phẩm")
+    if found is not None:
+        service, mapping, connection = found
+        if asks_first:
+            try:
+                checked_quantity, unit_price_vnd = service.check_input(
+                    product, mapping, service_input
+                )
+            except ext.InputError as exc:
+                raise OrderError("Nội dung đã nhập không hợp lệ, hãy nhập lại") from exc
+            if checked_quantity != quantity:
+                raise OrderError("Phiên mua đã hết, hãy chọn lại sản phẩm")
+        if not connection.is_enabled or not connection.api_key_encrypted:
+            raise OrderError("Sản phẩm đang tạm ngưng, vui lòng quay lại sau")
+        if asks_first and unit_price_vnd <= 0:
+            raise OrderError("Sản phẩm chưa có giá bán, vui lòng quay lại sau")
+    # Ví nguồn thiếu: dừng ở đây, trừ khi khách chuyển khoản. Khi đó cứ đưa mã; tiền về mà vẫn thiếu
+    # thì supplier_orders / short_orders cộng vào số dư của khách.
+    try:
+        await ensure_supplier_funds(session, product, quantity)
+    except SupplierFundsError as exc:
+        if not allow_short:
+            raise
+        await alert_order_waiting(session, exc.shortage)
+    if product.product_type == ProductType.AUTO_STOCK:
+        # sau bước có thể gọi mạng: nguồn vừa quá hạn đồng bộ thì giá đã lưu chưa kịp đổi
+        if choices := await supplier_choices(session, product.id):
+            await reprice_from_sources(session, product, choices[0][0])
+    if found is None and product.price_vnd > unit_price_vnd:  # vừa đổi sang nguồn đắt hơn
+        raise _price_changed(product.price_vnd)
+    cost_price_vnd = product.cost_price_vnd
+    if product.product_type == ProductType.AUTO_STOCK:  # số dư nguồn vừa đọc lại: kiểm lần nữa
+        unit_price_vnd = product.price_vnd  # giá vừa giảm: khách trả giá mới
+        if (cap := await quantity_cap(session, product.id, quantity)) is not None:
+            raise OrderError(f"Hiện chỉ mua được tối đa {cap} mỗi đơn")
+        if choices := await supplier_choices(session, product.id, quantity):
+            pick = choices[0][0]  # nguồn mua được đủ số lượng này; có thể vừa đổi khỏi nguồn trên
+            price = retail_price_for_supplier(
+                pick.supplier_price_vnd, pick.pricing_mode, pick.markup
+            )
+            if (
+                price is not None
+                and price > unit_price_vnd
+                and pick.supplier_price_vnd > (product.cost_price_vnd or 0)
+            ):
+                raise _price_changed(price)
+            cost_price_vnd = pick.supplier_price_vnd
     partner = (
         await session.get(Partner, product.partner_id) if product.partner_id is not None else None
     )
@@ -336,15 +450,24 @@ async def create_pending_order(
             .with_for_update()
         )
     )
+    from app.services.supplier_orders import new_price
+
+    waiting = 0  # đơn chờ còn trả được theo giá cũ; đơn đã đổi giá không chiếm giới hạn
     for pending_order in pending_orders:
-        if pending_order.bot_instance_id == selected_bot_id and any(
+        item = pending_order.items[0] if pending_order.items else None
+        if item is not None and await new_price(session, item) is not None:
+            continue  # chỉ còn mua được với giá cao hơn. Không huỷ: khách có thể vừa chuyển khoản
+        waiting += 1
+        if service_input is None and pending_order.bot_instance_id == selected_bot_id and any(
             item.product_id == product.id and item.quantity == quantity
             for item in pending_order.items
         ):
+            if item.unit_price_vnd > unit_price_vnd:  # giá đã giảm: tạo đơn mới theo giá mới
+                continue
             if reused_order_codes is not None:
                 reused_order_codes.append(pending_order.order_code)
             return pending_order
-    if len(pending_orders) >= MAX_PENDING_ORDERS_PER_USER:
+    if waiting >= MAX_PENDING_ORDERS_PER_USER:
         raise OrderError(
             f"Bạn đang có {MAX_PENDING_ORDERS_PER_USER} đơn chờ thanh toán. "
             "Hãy thanh toán, hủy hoặc đợi đơn hết hạn trước khi tạo thêm."
@@ -367,10 +490,11 @@ async def create_pending_order(
         product_id=product.id,
         product_name_snapshot=product.name,
         unit_price_vnd=unit_price_vnd,
-        cost_price_vnd_snapshot=product.cost_price_vnd,
+        cost_price_vnd_snapshot=cost_price_vnd,
         profit_share_basis_points_snapshot=profit_share_basis_points,
         quantity=quantity,
         warranty_days_snapshot=product.warranty_days,
+        warranty_hours_snapshot=product.warranty_hours,
         # khách tiếng Anh nhận lời nhắn tiếng Anh (nếu có); chốt theo ngôn ngữ lúc đặt
         post_purchase_note_snapshot=local(
             product, "post_purchase_note", user_language(user.language_code)
@@ -384,6 +508,7 @@ async def create_pending_order(
             ServiceWorkOrder(
                 order_id=order.id,
                 status=ServiceWorkStatus.WAITING_PAYMENT,
+                customer_info=service_input,
             )
         )
     from app.services.payments import create_order_payment_attempt, get_payment_configuration

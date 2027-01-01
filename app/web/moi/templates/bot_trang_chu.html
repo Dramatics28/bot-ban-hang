@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="k-head"><div><a class="k-back" href="{{ P }}/bot/{{ bot.id }}">{{ I('right', 'ico sm') }}{{ bot.display_name }}</a><h1>Trang chủ riêng</h1><p>{% if bot.home_config %}Chỉ {{ bot.display_name }} dùng trang chủ này. Sửa Trang chủ chung không đổi bot này.{% else %}Đang điền sẵn từ Trang chủ chung. Bấm Lưu thì {{ bot.display_name }} mới tách ra dùng riêng.{% endif %}</p></div>
+{% if bot.home_config %}<div class="acts"><button class="btn" type="submit" form="ve-chung" data-xn="Dùng lại Trang chủ chung?" data-xn-b="Tin chào, bố cục và màu nút riêng của {{ bot.display_name }} bị xoá, không lấy lại được." data-xn-ok="Dùng trang chủ chung">Dùng lại Trang chủ chung</button></div>{% endif %}</div>
+<section class="k-panel nb-wrap" id="trang-chu-bot" aria-label="Trang chủ riêng của {{ bot.display_name }}"><div class="k-pb nb" id="nb">{% set home_base = P ~ '/bot/' ~ bot.id ~ '/trang-chu' %}{% set home_action = home_base %}{% set home_save = 'Lưu trang chủ của ' ~ bot.display_name %}{% include "_trang_chu.html" %}</div></section>
+<form id="ve-chung" method="post" action="{{ P }}/bot/{{ bot.id }}/trang-chu/dung-chung" hidden><input type="hidden" name="csrf" value="{{ csrf }}"></form>
+{% endblock %}
+{% block scripts %}<script src="{{ P }}/tep/trang-chu.js?v={{ V }}"></script>{% endblock %}

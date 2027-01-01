@@ -245,7 +245,6 @@ def destination(account: PaymentAccount, method: str) -> str:
 
 def qr_text(account: PaymentAccount, attempt: PaymentAttempt) -> str:
     if attempt.usdt_method == "pay":
-        # Dạng chữ QR phổ biến.
         return (
             f"Binance ID: {account.account_number}\n"
             f"Amount: {format_usdt(attempt.expected_usdt_e4)} USDT\nNote: {attempt.payment_code}"

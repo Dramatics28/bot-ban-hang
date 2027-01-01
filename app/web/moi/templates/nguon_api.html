@@ -13,8 +13,8 @@
   <div class="hp-dhd"><h2 id="ts-h">Thêm nguồn</h2><button type="button" class="hp-x" data-close aria-label="Đóng">{{ I('plus') }}</button></div>
   <div class="hp-db">
     <div class="k-field"><label for="ts-name">Tên nguồn</label><input class="k-in" id="ts-name" name="display_name" maxlength="255" required placeholder="Tên để bạn nhận ra, ví dụ tên shop nguồn"></div>
-    <div class="k-field"><label for="ts-kind">Kiểu API</label><select class="k-in" id="ts-kind" name="kind" required aria-label="Kiểu API">{% for code, name in kinds %}<option value="{{ code }}">{{ name }}</option>{% endfor %}</select><span class="hint">Nối với shop chạy cùng phần mềm này thì để mục đầu. Nguồn khác: xem bảng kiểu API trong README.md</span></div>
-    <div class="k-field"><label for="ts-url">Địa chỉ nguồn</label><input class="k-in" id="ts-url" name="base_url" type="url" required maxlength="255" placeholder="https://ten-mien-nguon/api/v1" inputmode="url"><span class="hint" id="ts-url-h">Bắt đầu bằng https://. Shop cùng phần mềm: https://tên-miền-shop/api/v1</span></div>
+    <div class="k-field"><label for="ts-kind">Kiểu API</label><select id="ts-kind" name="kind" required aria-label="Kiểu API"><option value="">Chọn kiểu API</option>{% for code, name in kinds %}<option value="{{ code }}" data-url="{{ DEFAULT_URL[code] }}">{{ name }}</option>{% endfor %}</select><span class="hint">Chỉ thêm được nguồn dùng một trong các kiểu API trên. Nguồn kiểu khác cần viết thêm code.</span></div>
+    <div class="k-field"><label for="ts-url">Địa chỉ nguồn</label><input class="k-in" id="ts-url" name="base_url" type="url" maxlength="255" placeholder="https://…" inputmode="url"><span class="hint" id="ts-url-h">Bắt đầu bằng https://, ví dụ https://tên-miền-shop/api/v1</span></div>
     <div class="k-field"><label for="ts-key">Khoá API</label><input class="k-in" id="ts-key" name="api_key" type="password" required maxlength="256" autocomplete="new-password"><span class="hint">Khoá được mã hoá, không hiện lại</span></div>
     <p class="ts-res" id="ts-res" role="status" aria-live="polite" hidden></p>
   </div>
@@ -24,7 +24,8 @@
 function show(ok,t){res.hidden=false;res.className='ts-res '+(ok?'ok':'bad');res.textContent=t}
 function reset(){save.disabled=true;res.hidden=true}
 ['ts-kind','ts-url','ts-key'].forEach(function(i){$(i).addEventListener('input',reset);$(i).addEventListener('change',reset)});
-test.addEventListener('click',function(){if(!$('ts-url').value||!$('ts-key').value){show(false,'Nhập địa chỉ nguồn và dán khoá trước');return}
+$('ts-kind').addEventListener('change',function(){var o=this.selectedOptions[0],u=o&&o.dataset.url;$('ts-url-h').textContent=u?'Bắt đầu bằng https://. Để trống = '+u:'Bắt đầu bằng https://, ví dụ https://tên-miền-shop/api/v1'});
+test.addEventListener('click',function(){if(!$('ts-kind').value||!$('ts-key').value){show(false,'Chọn kiểu API và dán khoá trước');return}
   test.disabled=true;show(true,'Đang kiểm tra…');var d=new FormData(f);
   fetch('{{ P }}/nguon-api/kiem-tra',{method:'POST',body:d,credentials:'same-origin'}).then(function(r){return r.json()}).then(function(j){show(j.ok,j.text);save.disabled=!j.ok}).catch(function(){show(false,'Không gửi được yêu cầu kiểm tra')}).finally(function(){test.disabled=false})});
 f.addEventListener('submit',function(e){if(save.disabled){e.preventDefault();show(false,'Bấm Kiểm tra kết nối trước')}})})()</script>{% endblock %}

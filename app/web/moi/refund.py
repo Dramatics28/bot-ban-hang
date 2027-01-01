@@ -93,7 +93,7 @@ async def refund_page(order_id: uuid.UUID, request: Request, identity: Owner, se
         step = "lap"
     elif claim and claim.status not in CLOSED:
         step = "khac"  # đang đổi tài khoản / chờ khách bổ sung: xử lý ở web cũ
-    elif order.status != OrderStatus.FULFILLED or item is None or item.warranty_days_snapshot <= 0:
+    elif order.status != OrderStatus.FULFILLED or item is None or not item.warranty_span:
         step = "khong"
     else:
         step = "moi"

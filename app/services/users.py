@@ -3,7 +3,12 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.organization import BotSubscriber
+from app.models.organization import (
+    BotSubscriber,
+    NotificationCampaign,
+    NotificationDelivery,
+    NotificationDeliveryStatus,
+)
 from app.models.user import User
 from app.services.tenancy import get_or_create_default_store
 
@@ -45,6 +50,31 @@ async def upsert_telegram_user(
     return user
 
 
+async def _muted_by_block(session: AsyncSession, subscriber: BotSubscriber) -> bool:
+    """Tin gần nhất thật sự gửi đi bị Telegram từ chối vì khách chặn bot: hệ thống tắt tin,
+    không phải khách tự tắt (khách tự tắt thì tin gần nhất đã tới nơi)."""
+    last = (
+        await session.execute(
+            select(NotificationDelivery.status, NotificationDelivery.last_error)
+            .join(NotificationCampaign, NotificationCampaign.id == NotificationDelivery.campaign_id)
+            .where(
+                NotificationDelivery.user_id == subscriber.user_id,
+                NotificationCampaign.bot_instance_id == subscriber.bot_instance_id,
+                NotificationDelivery.status.in_(
+                    (NotificationDeliveryStatus.SENT, NotificationDeliveryStatus.FAILED)
+                ),
+            )
+            .order_by(NotificationDelivery.updated_at.desc())
+            .limit(1)
+        )
+    ).first()
+    return (
+        last is not None
+        and last.status == NotificationDeliveryStatus.FAILED
+        and "Forbidden" in (last.last_error or "")
+    )
+
+
 async def upsert_bot_subscriber(
     session: AsyncSession,
     *,
@@ -68,5 +98,7 @@ async def upsert_bot_subscriber(
         session.add(subscriber)
     else:
         subscriber.telegram_chat_id = telegram_chat_id
+        if not subscriber.notification_enabled and await _muted_by_block(session, subscriber):
+            subscriber.notification_enabled = True
     await session.flush()
     return subscriber

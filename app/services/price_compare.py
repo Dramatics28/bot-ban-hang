@@ -1,6 +1,6 @@
 """So sánh giá: đoán món cùng loại giữa sản phẩm của shop và hàng của các nguồn API theo tên.
 
-Cùng thương hiệu + cùng thời hạn + cùng dung lượng (2b, 5b…)
+Theo mockup-2026-12-05/ghep_gia.py: cùng thương hiệu + cùng thời hạn + cùng dung lượng (2b, 5b…)
 + ít nhất 1/3 số từ giống nhau. Đây chỉ là đoán: trang So sánh giá ghi "ghép theo tên" để người
 dùng bấm Đúng món / Không phải.
 """

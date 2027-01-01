@@ -10,9 +10,10 @@ from urllib.parse import quote, urlencode
 
 from fastapi import Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse, RedirectResponse
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import ext
 from app.db.session import get_session
 from app.models.audit import AuditLog
 from app.models.catalog import (
@@ -23,7 +24,7 @@ from app.models.catalog import (
     ProductStatus,
     ProductType,
 )
-from app.models.organization import AdminAccount, AdminRole
+from app.models.organization import AdminAccount, AdminRole, BotHiddenProduct, BotInstance
 from app.models.supplier import SupplierConnection, SupplierPricingMode, SupplierProduct
 from app.services.catalog import get_sold_counts, supplier_stock_state
 from app.services.supplier_orders import (
@@ -31,12 +32,14 @@ from app.services.supplier_orders import (
     lead_by_product,
     reprice_from_sources,
     skip_reason,
+    source_order,
 )
 from app.services.tenancy import get_or_create_default_store
 from app.services.translate import TranslateError, translate
 from app.web import admin as old
 from app.web import suppliers as old_sources
 from app.web.moi import router
+from app.web.moi.catalog import delivery_choice, stock_kind_forms
 from app.web.moi.core import Checked, Owner, P, render
 from app.web.moi.images import SOURCE_TEXT, picture_for, read_web_image, save_web_image
 from app.web.moi.orders import go, hue
@@ -84,12 +87,15 @@ async def owner_catalog(session: AsyncSession):
             .order_by(Product.is_pinned.desc(), Product.sort_order, Product.name, Product.id)
         )
     )
-    connections = {c.id: c for c in await session.scalars(select(SupplierConnection))}
+    connections = {c.id: c for c in await session.scalars(
+        select(SupplierConnection).where(SupplierConnection.partner_id.is_(None))
+    )}
     mappings = lead_by_product(  # nhiều nguồn: ô Còn hàng theo nguồn đang đứng đầu
         await session.scalars(
             select(SupplierProduct).where(SupplierProduct.product_id.in_([p.id for p in products]))
         ),
         connections,
+        {p.id for p in products if p.manual_source_order},
     )
     return categories, products, mappings, connections
 
@@ -341,10 +347,11 @@ async def sort_products(
 
 # ---------- Sửa sản phẩm ----------
 def source_rows(product: Product, links, conns: dict, using) -> list[dict]:
-    """Sửa sản phẩm › Nguồn hàng: mọi nguồn đã liên kết theo thứ tự ưu tiên admin xếp (bot mua ở
-    nguồn đầu tiên còn dùng được), kèm giá bán/lãi nếu bot dùng nguồn đó."""
+    """Sửa sản phẩm › Nguồn hàng: mọi nguồn đã liên kết, rẻ nhất trước hoặc theo thứ tự xếp tay (bot
+    mua ở nguồn đầu tiên còn dùng được), kèm giá bán/lãi nếu bot dùng nguồn đó."""
     rows = []
-    for m in sorted(links, key=lambda m: (m.priority, m.supplier_price_vnd, str(m.id))):
+    manual = bool(product.manual_source_order)
+    for m in sorted(links, key=lambda m: (source_order(m, manual), str(m.id))):
         c = conns.get(m.supplier_id)
         why = skip_reason(m, c)
         if why is None and not (m.is_enabled and c and c.is_enabled):
@@ -356,25 +363,25 @@ def source_rows(product: Product, links, conns: dict, using) -> list[dict]:
             "using": using is not None and m.id == using.id,
             "why": None if using is not None and m.id == using.id else why,
             # tự tính: lãi luôn = tiền lãi, giá bán nhảy theo nguồn; tự đặt: giá bán giữ nguyên
-            "ban": m.supplier_price_vnd + m.markup_value if auto else product.price_vnd,
-            "lai": m.markup_value if auto else product.price_vnd - m.supplier_price_vnd,
+            "ban": m.supplier_price_vnd + m.markup if auto else product.price_vnd,
+            "lai": m.markup if auto else product.price_vnd - m.supplier_price_vnd,
         })
     return rows
 
 
 def addable(taken: set, conns: dict) -> list[tuple[str, list[dict]]]:
     """Món của mọi nguồn chưa liên kết sản phẩm nào (taken = {(nguồn, mã món)} đã liên kết), chia
-    nhóm theo nguồn; một nguồn thêm được nhiều món."""
+    nhóm theo nguồn; một nguồn thêm được nhiều món. Bỏ nguồn và món của dịch vụ riêng (app/ext.py)."""
     groups = []
     for c in sorted(conns.values(), key=lambda c: c.display_name.lower()):
-        if not c.api_key_encrypted or c.provider_code == "KIEU_OTP":
+        if not c.api_key_encrypted or not getattr(ext.kind(c.provider_code), "stock", True):
             continue
         rows = sorted(
             (
                 {"id": str(r["id"]), "name": str(r.get("name") or r["id"]),
                  "price": int(r.get("price") or 0), "stock": int(r.get("stock") or 0)}
                 for r in c.catalog_snapshot or []
-                if isinstance(r, dict) and "id" in r
+                if isinstance(r, dict) and "id" in r and ext.service_item(c.provider_code, r["id"]) is None
                 and (c.id, str(r["id"])) not in taken
             ),
             key=lambda r: r["name"].lower(),
@@ -439,15 +446,25 @@ async def edit_page(
             select(SupplierProduct).where(SupplierProduct.product_id == product.id)
         )
     )
-    conns = {c.id: c for c in await session.scalars(select(SupplierConnection))}
+    conns = {c.id: c for c in await session.scalars(
+        select(SupplierConnection).where(SupplierConnection.partner_id.is_(None))
+    )}
     using = await active_supplier_product(session, product.id) if links else None
-    mapping = using or lead_by_product(links, conns).get(product.id)  # nguồn đứng đầu
+    mapping = using or lead_by_product(  # nguồn đứng đầu
+        links, conns, {product.id} if product.manual_source_order else set()
+    ).get(product.id)
     connection = conns.get(mapping.supplier_id) if mapping else None
     state = supplier_stock_state(mapping, connection) if mapping else None
-    auto = product.product_type == ProductType.AUTO_STOCK
+    stock_kind = await ext.stock_kind_for(session, product.id)
+    auto = product.product_type == ProductType.AUTO_STOCK and stock_kind is None
     sold = (await get_sold_counts(session)).get(product.id, 0)
     category = next((c for c in categories if c.id == product.category_id), None)
     found = await picture_for(session, product)
+    special = (
+        ext.service_item(connection.provider_code, mapping.external_product_id)
+        if mapping and connection else None
+    )
+    kind = ext.kind(connection.provider_code) if connection else None
     return await render(
         request,
         session,
@@ -458,9 +475,13 @@ async def edit_page(
         p=product,
         category=category,
         categories=categories,
+        stock_kind=stock_kind,
+        kind_forms=await stock_kind_forms(session, product.id),
         mapping=mapping,
-        # giá bán = giá nhập nguồn + tiền lãi
-        price_auto=mapping is not None,
+        # giá bán = giá nhập nguồn + tiền lãi (trừ món dịch vụ có bảng giá riêng)
+        price_auto=mapping is not None and special is None,
+        special=special,
+        service_only=kind is not None and not kind.stock,  # nguồn chỉ phục vụ một dịch vụ riêng
         connection=connection,
         state=state,
         sources=source_rows(product, links, conns, using) if auto else [],
@@ -476,14 +497,30 @@ async def edit_page(
         ),
         hue=hue(product.name),
         web_src=SOURCE_TEXT[found[2] if found else None],
+        shop_bots=await shop_bots(session),
+        hidden_bots=set(await session.scalars(
+            select(BotHiddenProduct.bot_instance_id).where(BotHiddenProduct.product_id == product.id)
+        )),
         T=ProductType,
         S=ProductStatus,
+    )
+
+
+async def shop_bots(session: AsyncSession) -> list[BotInstance]:
+    """Bot của shop đã có token (bot mặc định trống không bán hàng nên bỏ qua)."""
+    return list(
+        await session.scalars(
+            select(BotInstance)
+            .where(BotInstance.partner_id.is_(None), BotInstance.token_encrypted.is_not(None))
+            .order_by(BotInstance.is_default.desc(), BotInstance.display_name)
+        )
     )
 
 
 @router.post("/san-pham/{product_id}")
 async def save_product(
     product_id: uuid.UUID,
+    request: Request,
     identity: Checked,
     session: Session,
     category_id: Annotated[uuid.UUID, Form()],
@@ -502,23 +539,28 @@ async def save_product(
     post_purchase_image: Annotated[UploadFile | None, File()] = None,
     remove_post_purchase_image: Annotated[bool, Form()] = False,
     customer_info_prompt: Annotated[str, Form(max_length=1000)] = "",
-    otp_service_id: Annotated[str, Form(max_length=10)] = "",
+    otp_vip: Annotated[bool, Form()] = False,
     price_vnd: Annotated[int, Form(ge=0)] = 0,
     cost_price_vnd: Annotated[int, Form(ge=0)] = 0,
     product_status: Annotated[ProductStatus, Form()] = ProductStatus.DRAFT,
     warranty_days: Annotated[int, Form(ge=0)] = 0,
+    warranty_hours: Annotated[int, Form(ge=0, le=999)] = 0,
     duration_days: Annotated[int | None, Form(ge=0)] = None,
     external_account_url: Annotated[str, Form(max_length=500)] = "",
     is_pinned: Annotated[bool, Form()] = False,
     show_on_shop_home: Annotated[bool, Form()] = False,
     show_stock_stats: Annotated[bool, Form()] = False,
     is_available: Annotated[bool, Form()] = False,
-    product_type: Annotated[ProductType | None, Form()] = None,
+    product_type: Annotated[str | None, Form(max_length=40)] = None,  # None = ô không có trên form
     markup_vnd: Annotated[str, Form(max_length=15)] = "",
     auto_price: Annotated[bool, Form()] = False,
     co_bao_hang: Annotated[bool, Form()] = False,  # form có ô "Báo khách khi nguồn có hàng lại"
     notify_on_restock: Annotated[bool, Form()] = False,
+    bulk_min_qty: Annotated[str | None, Form(max_length=10)] = None,  # chỉ có ở món dịch vụ
+    bulk_price_vnd: Annotated[str, Form(max_length=20)] = "",
     nhan_vien: Annotated[str | None, Form(max_length=40)] = None,  # None = ô không có trên form
+    co_bot: Annotated[list[uuid.UUID] | None, Form()] = None,  # các bot có ô chọn trên form
+    hien_bot: Annotated[list[uuid.UUID] | None, Form()] = None,  # bot được chọn hiện sản phẩm này
 ):
     back = f"{P}/san-pham/{product_id}"
     product = await session.get(Product, product_id)
@@ -526,17 +568,56 @@ async def save_product(
         raise HTTPException(404, "Không tìm thấy sản phẩm")
     if product_status == ProductStatus.ARCHIVED:
         return go(f"{back}?loi={quote('Trạng thái không hợp lệ')}")
+    base_type = None
+    if product_type is not None:
+        form = await request.form()
+        try:
+            base_type, kind = delivery_choice(product_type, form, duration_days)
+        except HTTPException as exc:
+            return go(f"{back}?loi={quote(str(exc.detail))}#nguon")
+        before = await ext.stock_kind_for(session, product.id)
+        if kind is not before:  # dòng kho của hai kiểu khác nhau: hết kho, hết đơn dở mới đổi được
+            problem = await old.stock_in_use_problem(session, product)
+            if kind is not None and await session.scalar(
+                select(SupplierProduct.id).where(SupplierProduct.product_id == product.id).limit(1)
+            ):
+                problem = "Sản phẩm đang liên kết nguồn API, hãy bỏ nguồn trước khi đổi"
+            if problem:
+                return go(f"{back}?loi={quote(problem)}#nguon")
+            if before is not None:
+                await before.clear(session, product)
+        if kind is not None:
+            await kind.save(session, product, form)
     if markup_vnd.strip():  # hàng nguồn API: giá bán = giá nhập nguồn + tiền lãi mong muốn
         digits = markup_vnd.replace(".", "").replace(",", "").strip()
         if not digits.isdigit() or int(digits) > 1_000_000_000:
             return go(f"{back}?loi={quote('Tiền lãi mong muốn phải là số đồng từ 0')}#gia")
-        for each in await session.scalars(  # mọi nguồn của sản phẩm dùng chung cách tính giá
-            select(SupplierProduct).where(SupplierProduct.product_id == product.id)
-        ):
+        own_markups: dict[uuid.UUID, int | None] = {}
+        for key, value in (await request.form()).items():  # lãi riêng từng nguồn, trống = lãi chung
+            if not key.startswith("lai_nguon_"):
+                continue
+            value = str(value).replace(".", "").replace(",", "").strip()
+            try:
+                source_id = uuid.UUID(key.removeprefix("lai_nguon_"))
+                own_markups[source_id] = int(value) if value else None
+                if value and not (value.isdigit() and int(value) <= 1_000_000_000):
+                    raise ValueError
+            except ValueError:
+                return go(f"{back}?loi={quote('Lãi riêng của nguồn phải là số đồng từ 0')}#nguon")
+        rows = await session.execute(  # mọi nguồn của sản phẩm dùng chung cách tính giá
+            select(SupplierProduct, SupplierConnection.provider_code)
+            .join(SupplierConnection, SupplierConnection.id == SupplierProduct.supplier_id)
+            .where(SupplierProduct.product_id == product.id)
+        )
+        for each, provider_code in rows.all():
+            if ext.service_item(provider_code, each.external_product_id) is not None:
+                continue
             each.pricing_mode = (
                 SupplierPricingMode.FIXED if auto_price else SupplierPricingMode.MANUAL
             )
             each.markup_value = int(digits)
+            if each.id in own_markups:
+                each.own_markup_vnd = own_markups[each.id]
             if co_bao_hang:
                 each.notify_on_restock = notify_on_restock
     if nhan_vien is not None:
@@ -571,18 +652,19 @@ async def save_product(
             post_purchase_image=post_purchase_image,
             remove_post_purchase_image=remove_post_purchase_image,
             customer_info_prompt=customer_info_prompt,
-            otp_service_id=otp_service_id,
+            otp_vip=otp_vip,
             price_vnd=price_vnd,
             cost_price_vnd=cost_price_vnd,
             product_status=product_status,
             warranty_days=warranty_days,
+            warranty_hours=warranty_hours,
             duration_days=duration_days,
             external_account_url=external_account_url,
             is_pinned=is_pinned,
             show_on_shop_home=show_on_shop_home,
             show_stock_stats=show_stock_stats,
             is_available=is_available,
-            product_type=product_type,
+            product_type=base_type,
         )
     except HTTPException as exc:
         return go(f"{back}?loi={quote(str(exc.detail))}")
@@ -593,8 +675,52 @@ async def save_product(
     product.name_en = name_en.strip()
     product.description_en = description_en.strip()
     product.post_purchase_note_en = post_purchase_note_en.strip()
+    if co_bot:
+        bot_ids = {bot.id for bot in await shop_bots(session)} & set(co_bot)
+        await session.execute(
+            delete(BotHiddenProduct).where(
+                BotHiddenProduct.product_id == product_id,
+                BotHiddenProduct.bot_instance_id.in_(bot_ids),
+            )
+        )
+        session.add_all(
+            BotHiddenProduct(bot_instance_id=x, product_id=product_id)
+            for x in bot_ids - set(hien_bot or [])
+        )
     await session.commit()
     await save_web_image(session, product, web, remove_web_image)
+    if bulk_min_qty is not None:  # món dịch vụ: giá mỗi đơn vị khi mua nhiều
+        links = list(
+            await session.scalars(
+                select(SupplierProduct).where(
+                    SupplierProduct.product_id == product_id,
+                    SupplierProduct.external_product_id.in_(ext.service_item_ids()),
+                )
+            )
+        )
+        conns = {c.id: c for c in await session.scalars(
+            select(SupplierConnection).where(SupplierConnection.partner_id.is_(None))
+        )}
+        mapping = await active_supplier_product(session, product_id) or lead_by_product(
+            links, conns, {product_id} if product.manual_source_order else set()
+        ).get(product_id)
+        source = conns.get(mapping.supplier_id) if mapping is not None else None
+        if source is not None and ext.service_item(
+            source.provider_code, mapping.external_product_id
+        ) is not None:
+            old_sources.PINNED_CONNECTION.set(mapping.supplier_id)
+            return await run_old(
+                back,
+                lambda: old_sources.save_service_price(
+                    mapping.id,
+                    identity.username,
+                    session,
+                    price_vnd=price_vnd,
+                    bulk_min_qty=bulk_min_qty,
+                    bulk_price_vnd=bulk_price_vnd.replace(".", "").replace(",", ""),
+                ),
+                "Đã lưu sản phẩm",
+            )
     return go(f"{back}?ok={quote('Đã lưu sản phẩm')}")
 
 
@@ -605,7 +731,7 @@ async def add_source(
     session: Session,
     nguon: Annotated[str, Form(min_length=3, max_length=300)],
 ):
-    """Thêm một nguồn cho sản phẩm tự giao: nguồn mới xếp cuối thứ tự ưu tiên."""
+    """Thêm một nguồn cho sản phẩm tự giao: xếp tay thì nguồn mới nằm cuối thứ tự."""
     back = f"{P}/san-pham/{product_id}#nguon"
     conn_id, _, external_id = nguon.partition(":")
     try:
@@ -643,6 +769,46 @@ async def drop_source(
         await reprice_from_sources(session, product, rest)
         await session.commit()
     return response
+
+
+@router.post("/san-pham/{product_id}/nguon/che-do/{che_do}")
+async def source_mode(
+    product_id: uuid.UUID,
+    che_do: Literal["tu-dong", "xep-tay"],
+    identity: Checked,
+    session: Session,
+):
+    """Tự chọn nguồn rẻ nhất, hoặc xếp tay ↑↓. Xếp tay bắt đầu từ đúng thứ tự đang thấy."""
+    product = await session.get(Product, product_id)
+    if product is None or product.partner_id is not None:
+        raise HTTPException(404, "Không tìm thấy sản phẩm")
+    manual = che_do == "xep-tay"
+    if manual != product.manual_source_order:
+        links = sorted(
+            await session.scalars(
+                select(SupplierProduct).where(SupplierProduct.product_id == product_id)
+            ),
+            key=lambda m: (source_order(m, not manual), str(m.id)),
+        )
+        if manual:
+            for i, m in enumerate(links, 1):
+                m.priority = i
+        product.manual_source_order = manual
+        await session.flush()
+        if links:
+            await reprice_from_sources(session, product, links[0])
+        session.add(
+            AuditLog(
+                actor=identity.username,
+                action="SUPPLIER_ORDER_MODE_CHANGED",
+                entity_type="product",
+                entity_id=product_id,
+                details={"manual": manual},
+            )
+        )
+        await session.commit()
+    ok = "Đã chuyển sang xếp tay" if manual else "Bot tự chọn nguồn rẻ nhất"
+    return go(f"{P}/san-pham/{product_id}?ok={quote(ok)}#nguon")
 
 
 @router.post("/san-pham/{product_id}/nguon/{mapping_id}/thu-tu/{huong}")

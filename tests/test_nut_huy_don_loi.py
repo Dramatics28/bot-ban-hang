@@ -33,14 +33,14 @@ async def seed(maker, status=ServiceWorkStatus.FAILED):  # noqa: F811
         cat = Category(name="AI", slug="ai", is_active=True)
         s.add_all([user, cat])
         await s.flush()
-        p = Product(category_id=cat.id, product_type=ProductType.MANUAL_SERVICE, name="Giao tay",
+        p = Product(category_id=cat.id, product_type=ProductType.MANUAL_SERVICE, name="Dịch vụ",
                     price_vnd=50_000, status=ProductStatus.ACTIVE, store_id=store.id)
         s.add(p)
         await s.flush()
         o = Order(order_code="DH-FMDTL-VYPHQ", user_id=user.id, status=OrderStatus.PAID,
                   total_vnd=100_000, paid_at=datetime.now(UTC), store_id=store.id,
                   bot_instance_id=bot.id)
-        o.items = [OrderItem(product_id=p.id, product_name_snapshot="Giao tay",
+        o.items = [OrderItem(product_id=p.id, product_name_snapshot="Dịch vụ",
                              unit_price_vnd=50_000, quantity=2)]
         s.add(o)
         await s.flush()

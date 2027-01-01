@@ -1,0 +1,28 @@
+{% extends "ctv/base.html" %}
+{% macro cong_tac(c) %}<form method="post" action="/partner/nguon-api/{{ c.id }}/bat-tat">{{ hidden() }}<button type="submit" class="k-sw" role="switch" aria-checked="{{ 'true' if c.is_enabled else 'false' }}" aria-label="Lấy hàng từ {{ c.display_name }}"></button></form>{% endmacro %}
+{% block body %}
+<div class="k-head"><div><h1>Nguồn API</h1><p>Nơi bot của bạn tự lấy hàng khi có khách mua</p></div><div class="acts"><button class="btn primary" type="button" data-dlg="api-moi"{% if full %} disabled{% endif %}>{{ I('plus', 'ico sm') }}Thêm API riêng</button></div></div>
+<div class="k-cards">
+<article class="k-src"><div class="t"><div><h3>Shop chính</h3><small class="muted">Có sẵn, không cần khoá API</small></div>{{ cong_tac(main) }}</div>
+  {% if tele %}<div class="bal{{ ' bad' if wallet <= 0 }}">{{ wallet|vnd }}<small class="muted">Ví của {{ '@' ~ tele.telegram_username if tele.telegram_username else tele.telegram_user_id }}, nạp thêm trong bot Shop chính</small></div>
+  {% else %}<p class="ctv-chua">Bạn xem hàng được ngay. Liên kết Telegram một lần thì bot mới lấy được hàng để giao cho khách.</p>{% endif %}
+  <div class="ctv-nut"><a class="btn{{ ' primary' if tele }}" href="/partner/nguon-api/{{ main.id }}">Xem hàng{% if selling.get(main.id) %} · đang bán {{ selling[main.id] }}{% endif %}</a>
+  {% if tele %}<form method="post" action="/partner/telegram/huy">{{ hidden() }}<button class="btn" type="submit" data-xn="Huỷ liên kết Telegram?" data-xn-b="Bot của bạn ngừng lấy hàng từ Shop chính cho tới khi liên kết lại." data-xn-ok="Huỷ liên kết">Huỷ liên kết</button></form>
+  {% else %}<form method="post" action="/partner/telegram/lien-ket">{{ hidden() }}<button class="btn primary" type="submit">Liên kết Telegram</button></form>{% endif %}</div></article>
+{% for c in conns %}<article class="k-src"><div class="t"><div><h3>{{ c.display_name }}</h3><small class="muted ctv-url">{{ c.base_url }}</small></div>{{ cong_tac(c) }}</div>
+  <div class="bal{{ ' bad' if (c.balance_vnd or 0) <= 0 }}">{{ c.balance_vnd|vnd if c.balance_vnd is not none else '—' }}<small class="muted">Số dư{% if c.balance_checked_at %} lúc {{ c.balance_checked_at|dt('%H:%M %d/%m') }}{% endif %}</small></div>
+  <div class="ctv-nut"><a class="btn primary" href="/partner/nguon-api/{{ c.id }}">Xem hàng{% if selling.get(c.id) %} · đang bán {{ selling[c.id] }}{% endif %}</a>
+  <form method="post" action="/partner/nguon-api/{{ c.id }}/xoa">{{ hidden() }}<button class="btn danger" type="submit" data-xn="Xoá {{ c.display_name }}?" data-xn-b="Sản phẩm đang lấy hàng ở đây sẽ hết hàng. Muốn dùng lại phải nhập lại khoá." data-xn-ok="Xoá">Xoá</button></form></div></article>{% endfor %}
+</div>
+{% endblock %}
+{% block dialogs %}
+<dialog class="hp-dlg" id="api-moi" aria-labelledby="api-h"><form class="hp-box" method="post" action="/partner/nguon-api/them">{{ hidden() }}
+  <div class="hp-dhd"><h2 id="api-h">Thêm API riêng</h2>{{ x_close() }}</div>
+  <div class="hp-db">
+    <div class="k-field"><label for="a-ten">Tên gọi</label><input class="k-in" id="a-ten" name="display_name" maxlength="80" required autocomplete="off"></div>
+    <div class="k-field"><label for="a-url">Địa chỉ API</label><input class="k-in" id="a-url" name="base_url" type="url" maxlength="255" required placeholder="https://shop.vn/api/v1" autocomplete="off" autocapitalize="none"><span class="hint">Dùng được với shop có API cùng kiểu <a href="/api/docs" target="_blank" rel="noopener">tài liệu này</a>.</span></div>
+    <div class="k-field"><label for="a-key">Khoá API</label><input class="k-in" id="a-key" name="api_key" type="password" maxlength="256" required autocomplete="off"><span class="hint">Được mã hoá và không hiện lại.</span></div>
+  </div>
+  <div class="hp-ft"><button type="button" class="btn" data-close>Huỷ</button><button type="submit" class="btn primary">Kiểm tra và thêm</button></div>
+</form></dialog>
+{% endblock %}

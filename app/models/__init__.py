@@ -17,6 +17,7 @@ from app.models.organization import (
     AdminNotification,
     AdminRole,
     BotApprovalStatus,
+    BotHiddenProduct,
     BotInstance,
     BotPaymentAccount,
     BotSubscriber,
@@ -32,6 +33,7 @@ from app.models.organization import (
     StaffBotAccess,
     Store,
 )
+from app.models.partner_shop import PartnerShopLink, PartnerShopOrder
 from app.models.payment import (
     Delivery,
     DeliveryStatus,
@@ -87,11 +89,14 @@ __all__ = [
     "OrderSource",
     "OrderStatus",
     "Store",
+    "BotHiddenProduct",
     "BotInstance",
     "BotApprovalStatus",
     "BotPaymentAccount",
     "BotSubscriber",
     "Partner",
+    "PartnerShopLink",
+    "PartnerShopOrder",
     "PartnerStatus",
     "PaymentAccount",
     "PaymentAccountCurrency",

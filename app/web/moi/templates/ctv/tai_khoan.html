@@ -1,0 +1,8 @@
+{% extends "ctv/base.html" %}
+{% block body %}
+<div class="k-head"><div><h1>Tài khoản</h1><p>Tên đăng nhập: {{ account.username }}</p></div></div>
+<form class="ctv-hep" method="post" action="/partner/account/password">{{ hidden() }}<section class="k-panel"><div class="k-ph"><div><h2>Đổi mật khẩu</h2></div></div><div class="k-pb k-form">
+  <div class="k-field"><label for="mk-cu">Mật khẩu hiện tại</label><input class="k-in" id="mk-cu" type="password" name="current_password" maxlength="128" autocomplete="current-password" required></div>
+  <div class="k-field"><label for="mk-moi">Mật khẩu mới</label><input class="k-in" id="mk-moi" type="password" name="new_password" minlength="8" maxlength="128" autocomplete="new-password" required><span class="hint">Ít nhất 8 ký tự</span></div>
+  <button class="btn primary" type="submit">Đổi mật khẩu</button></div></section></form>
+{% endblock %}

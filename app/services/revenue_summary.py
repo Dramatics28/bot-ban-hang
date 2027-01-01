@@ -1,10 +1,10 @@
-"""Store-wide revenue per Vietnam calendar day counted like the /admin dashboard:
+"""Store-wide revenue per Vietnam calendar day for an external dashboard, counted like the /admin dashboard:
 an order counts on the day it was paid (status PAID or FULFILLED), a warranty refund on the day
 it was transferred, together with the matching share of the order's cost (the source refunds
 the shop before the shop refunds the customer); cost is the items' cost snapshot, on the order's
 paid day; new_users counts
-bot users on the day they first opened the bot. Callers sum the
-days into any period they show. Aggregates only: nothing about customers leaves this module.
+bot users on the day they first opened the bot. The dashboard sums the
+days into any period it shows. Aggregates only: nothing about customers leaves this module.
 """
 
 import uuid
@@ -36,11 +36,19 @@ def vietnam_day(moment: datetime) -> str:
     return moment.astimezone(VIETNAM_TIMEZONE).date().isoformat()
 
 
+def shop_scope(bot_id: uuid.UUID | None = None):
+    """Đơn được tính vào số liệu của shop. Đơn của khách CTV là của CTV; shop đã thu tiền món đó ở
+    đơn CTV mua tại Shop chính, tính cả hai là cộng trùng. Chọn riêng một bot (kể cả bot CTV) thì
+    xem số của bot đó."""
+    return Order.bot_instance_id == bot_id if bot_id else Order.partner_id.is_(None)
+
+
 async def revenue_summary(
     session: AsyncSession, now: datetime | None = None, bot_id: uuid.UUID | None = None
 ) -> dict:
-    """bot_id: chỉ tính đơn của một bot (Tổng quan web mới › Đang xem); None = cả cửa hàng."""
-    scope = (Order.bot_instance_id == bot_id,) if bot_id else ()
+    """bot_id: chỉ tính đơn của một bot (Tổng quan web mới › Đang xem); None = cả cửa hàng, không gồm
+    đơn của khách CTV."""
+    scope = (shop_scope(bot_id),)
     days: dict[str, dict[str, int]] = defaultdict(
         lambda: {"orders": 0, "revenue_vnd": 0, "refunds_vnd": 0, "cost_vnd": 0, "new_users": 0}
     )
@@ -77,7 +85,7 @@ async def revenue_summary(
         day = days[vietnam_day(transferred_at)]
         day["revenue_vnd"] -= int(amount)
         day["refunds_vnd"] += int(amount)
-        # chỉ hoàn bảo hành khi nguồn đã bảo hành / trả lại tiền nhập, nên
+        # Chỉ hoàn bảo hành khi nguồn đã bảo hành / trả lại tiền nhập, nên
         # phần giá nhập tương ứng được lấy lại cùng ngày hoàn: lãi chỉ mất phần lãi của đơn.
         day["cost_vnd"] -= recovered_cost(int(amount), int(order_cost), int(total))
     for (created_at,) in await session.execute(select(User.created_at)):

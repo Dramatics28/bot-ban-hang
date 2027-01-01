@@ -1,0 +1,35 @@
+{% extends "ctv/base.html" %}
+{% block body %}
+<div class="k-head"><div><a class="k-back" href="/partner/nguon-api">{{ I('right', 'ico sm') }}Nguồn API</a><h1>{{ c.display_name }}</h1><p>{% if is_main %}{% if tele %}Ví của bạn <b class="num">{{ wallet|vnd }}</b>{% else %}Chưa liên kết Telegram, bot chưa lấy được hàng{% endif %}{% else %}Số dư <b class="num">{{ c.balance_vnd|vnd if c.balance_vnd is not none else '—' }}</b>{% endif %}{% if c.balance_checked_at %} · cập nhật {{ c.balance_checked_at|dt('%H:%M %d/%m') }}{% endif %}</p></div>
+<div class="acts"><form method="post" action="/partner/nguon-api/{{ c.id }}/kiem-tra">{{ hidden() }}<button class="btn" type="submit">{{ 'Cập nhật' if is_main else 'Kiểm tra kết nối' }}</button></form>{% if is_main and not tele %}<form method="post" action="/partner/telegram/lien-ket">{{ hidden() }}<button class="btn primary" type="submit">Liên kết Telegram</button></form>{% endif %}</div></div>
+{% if not c.is_enabled %}<div class="k-note">{{ I('alert', 'ico sm') }}<span>Đang tắt, sản phẩm lấy hàng ở đây tạm hết hàng. Bật lại ở trang Nguồn API.</span></div>{% endif %}
+<form class="k-tool" method="get" action="/partner/nguon-api/{{ c.id }}" role="search"><label class="input">{{ I('search', 'ico sm') }}<input type="search" enterkeyhint="search" autocomplete="off" autocapitalize="none" spellcheck="false" name="q" value="{{ q }}" placeholder="Tìm món" aria-label="Tìm món"></label>
+<select name="loc" aria-label="Lọc" onchange="this.form.submit()"><option value="">Tất cả</option>{% for k, t in FILTERS.items() %}<option value="{{ k }}"{% if loc == k %} selected{% endif %}>{{ t }}</option>{% endfor %}</select></form>
+<section class="k-panel">{% if items %}<table class="k-tbl few ctv-chon"><thead><tr><th>Món</th><th class="r">Giá của bạn</th><th class="r">Còn</th><th class="acts-td r"></th></tr></thead><tbody>
+{% for x in items %}<tr><td><label class="ctv-ck">{% if not x.m %}<input type="checkbox" data-chon value="{{ x.id }}" data-gia="{{ x.price }}" data-ten="{{ x.name }}">{% endif %}<span><b>{{ x.name }}</b>{% if x.p %}<small>Đang bán {{ x.p.price_vnd|vnd }}, lãi {{ (x.p.price_vnd - x.price)|vnd }}</small>{% endif %}</span></label></td>
+<td class="r" data-l="Giá của bạn"><b class="num">{{ x.price|vnd }}</b></td><td class="r" data-l="Còn"><span class="num{{ ' ctv-lo' if x.stock < 1 }}">{{ x.stock if x.stock > 0 else 'Hết' }}</span></td>
+<td class="acts-td r"><div class="acts">{% if x.m %}<a class="btn" href="/partner/products/{{ x.p.id }}/edit">Sửa lãi</a><form method="post" action="/partner/nguon-api/{{ c.id }}/huy/{{ x.m.id }}">{{ hidden() }}<button class="btn" type="submit" data-xn="Bỏ {{ x.name }}?" data-xn-b="Sản phẩm vẫn còn trong shop nhưng không lấy hàng từ đây nữa." data-xn-ok="Bỏ">Bỏ</button></form>
+{% else %}<button class="btn primary" type="button" data-ban="{{ x.id }}">Bán món này</button>{% if mine %}<button class="btn" type="button" data-gan="{{ x.id }}" data-ten="{{ x.name }}">Gắn vào sản phẩm có sẵn</button>{% endif %}{% endif %}</div></td></tr>{% endfor %}</tbody></table>
+<div class="k-foot"><span>{% if n_found > items|length %}Hiện {{ items|length }} / {{ n_found }} món, dùng ô tìm để thu hẹp{% else %}{{ n_found }} / {{ total }} món{% endif %}</span></div>
+{% else %}<div class="k-empty">{{ I('search') }}<b>{{ 'Không có món nào khớp' if total else 'Chưa có hàng' }}</b>{% if q or loc %}<a class="btn" href="/partner/nguon-api/{{ c.id }}">Bỏ lọc</a>{% endif %}</div>{% endif %}</section>
+<div class="k-save ctv-thanh" id="thanh"><span>Đã chọn <b id="so-chon">0</b> món</span><div class="acts"><button class="btn primary" type="button" id="ban-chon">Bán các món này</button></div></div>
+{% endblock %}
+{% block dialogs %}
+<dialog class="hp-dlg" id="ban-dlg" aria-labelledby="ban-h"><form class="hp-box" method="post" action="/partner/nguon-api/{{ c.id }}/ban">{{ hidden() }}<div id="ban-ids"></div>
+  <div class="hp-dhd"><h2 id="ban-h">Đưa lên bán</h2>{{ x_close() }}</div>
+  <div class="hp-db"><p id="ban-ten"></p>
+    <div class="k-field"><label for="ban-lai">Tiền lãi mỗi món (đ)</label><input class="k-in" id="ban-lai" type="number" data-tien name="markup_vnd" min="0" max="1000000000" required><span class="hint" id="ban-gia">Giá bán = giá của bạn + tiền lãi, tự đổi khi giá lấy hàng đổi.</span></div>
+    {% if categories %}<div class="k-field"><label for="ban-dm">Danh mục</label><select id="ban-dm" name="category_id">{% for d in categories %}<option value="{{ d.id }}">{{ d.name }}</option>{% endfor %}</select></div>{% endif %}
+    <div class="k-field"><label for="ban-dmm">{{ 'Hoặc danh mục mới' if categories else 'Tên danh mục' }}</label><input class="k-in" id="ban-dmm" name="new_category" maxlength="255" autocomplete="off" placeholder="Ví dụ: Tài khoản"{% if not categories %} required{% endif %}></div>
+    <label class="k-check"><input type="checkbox" name="bao_khach" value="true"><span><b>Bot nhắn khách khi có hàng mới</b><small>Áp dụng cho món này, cả những lần về hàng sau</small></span></label></div>
+  <div class="hp-ft"><button type="button" class="btn" data-close>Huỷ</button><button type="submit" class="btn primary">Bán</button></div>
+</form></dialog>
+{% if mine %}<dialog class="hp-dlg" id="gan-dlg" aria-labelledby="gan-h"><form class="hp-box" method="post" action="/partner/nguon-api/{{ c.id }}/lien-ket">{{ hidden() }}<input type="hidden" name="external_id" id="gan-id">
+  <div class="hp-dhd"><h2 id="gan-h">Gắn vào sản phẩm có sẵn</h2>{{ x_close() }}</div>
+  <div class="hp-db"><p>Sản phẩm bạn chọn sẽ lấy hàng từ <b id="gan-ten"></b>.</p>
+    <div class="k-field"><label for="gan-sp">Sản phẩm</label><select id="gan-sp" name="product_id">{% for p in mine %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></div>
+    <div class="k-field"><label for="gan-lai">Tiền lãi mỗi món (đ)</label><input class="k-in" id="gan-lai" type="number" data-tien name="markup_vnd" min="0" max="1000000000" required></div></div>
+  <div class="hp-ft"><button type="button" class="btn" data-close>Huỷ</button><button type="submit" class="btn primary">Gắn</button></div>
+</form></dialog>{% endif %}
+{% endblock %}
+{% block scripts %}<script src="{{ P }}/tep/ctv.js?v={{ V }}"></script>{% endblock %}

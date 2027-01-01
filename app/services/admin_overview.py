@@ -11,10 +11,11 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.orm import selectinload
 
+from app import ext
 from app.models.catalog import Product, ProductType
 from app.models.order import Order, OrderItem, OrderStatus
 from app.models.organization import AdminNotification
-from app.models.payment import ServiceWorkOrder, ServiceWorkStatus
+from app.models.payment import Delivery, DeliveryStatus, ServiceWorkOrder, ServiceWorkStatus
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +32,7 @@ BALANCE_STALE_AFTER = timedelta(minutes=15)  # same freshness the shop uses for 
 OUT_OF_STOCK_WATCH = timedelta(days=3)
 LIST_LIMIT = 100  # shortcut: no paging on the manual-orders page, upgrade if one page overflows
 
-# The bot gave up (the source returned nothing) or Telegram
+# The bot gave up (any product: the source returned nothing, an OTP rental failed) or Telegram
 # may not have delivered: the admin delivers by hand or checks. Same set the Telegram reply
 # delivery accepts (READY/FAILED) plus REVIEW.
 NEEDS_ADMIN_JOB_STATUSES = (ServiceWorkStatus.FAILED, ServiceWorkStatus.REVIEW)
@@ -92,13 +93,15 @@ def supplier_balance_state(connection, now: datetime | None = None) -> BalanceSt
 
 
 def _is_manual_item():
+    # OTP rentals are MANUAL_SERVICE too, but the bot delivers them itself.
     return exists(
         select(OrderItem.id)
         .join(Product, Product.id == OrderItem.product_id)
         .where(
             OrderItem.order_id == Order.id,
             Product.product_type == ProductType.MANUAL_SERVICE,
-            Product.otp_service_id.is_(None),  # thuê OTP: bot tự giao
+            Product.otp_service_id.is_(None),
+            *ext.not_service_products(Product.id),  # the bot delivers these too
         )
     )
 
@@ -115,8 +118,8 @@ def waiting_condition(now: datetime):
     """The orders the admin must handle by hand.
 
     Paid order whose "Order dịch vụ" is waiting for the admin (READY: the rule of the Telegram
-    "Đơn giao tay" alert), or whose job failed / needs a check (any product type); plus paid
-    orders that ran out of stock.
+    "Đơn giao tay" alert), or whose job failed / needs a check (any product type), or whose stock
+    delivery may not have reached the customer; plus paid orders that ran out of stock.
     """
     return or_(
         and_(
@@ -124,6 +127,11 @@ def waiting_condition(now: datetime):
             or_(
                 _job_in(NEEDS_ADMIN_JOB_STATUSES),
                 and_(_job_in((ServiceWorkStatus.READY,)), _is_manual_item()),
+                exists(
+                    select(Delivery.id).where(
+                        Delivery.order_id == Order.id, Delivery.status == DeliveryStatus.REVIEW
+                    )
+                ),
             ),
         ),
         and_(

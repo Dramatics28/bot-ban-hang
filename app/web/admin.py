@@ -19,11 +19,12 @@ from fastapi import (
     status,
 )
 from fastapi.responses import RedirectResponse
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import Response
 
+from app import ext
 from app.core.config import get_settings
 from app.core.security import decrypt_secret, encrypt_secret
 from app.db.session import get_session
@@ -111,16 +112,15 @@ def custom_emoji_or_400(value: str) -> str | None:
         raise HTTPException(400, str(exc)) from exc
 
 
-def otp_service_or_400(value: str, product_type: ProductType) -> int | None:
-    """Mã dịch vụ thuê OTP ở nguồn; trống = không thuê số."""
-    value = value.strip()
-    if not value:
+def otp_marker_or_400(enabled: bool, product_type: ProductType) -> int | None:
+    """Not None đánh dấu sản phẩm thuê OTP; mã dịch vụ bên nguồn tra lúc thuê."""
+    if not enabled:
         return None
     if product_type != ProductType.MANUAL_SERVICE:
         raise HTTPException(400, "Thuê OTP chỉ dùng cho hình thức Order dịch vụ")
-    if not value.isascii() or not value.isdigit() or not 0 < int(value) < 2**31:
-        raise HTTPException(400, "Mã dịch vụ OTP phải là số nguyên dương")
-    return int(value)
+    if ext.otp_label() is None:
+        raise HTTPException(400, "Bản này chưa có dịch vụ thuê OTP")
+    return 0
 
 
 VN_BANK_NAMES = (
@@ -359,12 +359,24 @@ async def resolve_delivery_review(
         if changed is None:
             raise HTTPException(409, "Trạng thái giao hàng đã thay đổi")
         if resolution == "delivered":
-            inventory = await session.get(InventoryItem, delivery.inventory_item_id)
             order.status = OrderStatus.FULFILLED
             order.delivered_at = datetime.now(UTC)
-            inventory.status = InventoryStatus.SOLD
-            inventory.sold_order_id = order.id
-            inventory.reserved_order_id = None
+            # đơn nhiều tài khoản: Delivery chỉ trỏ cái đầu, các cái còn lại giữ theo mã đơn
+            await session.execute(
+                update(InventoryItem)
+                .where(
+                    or_(
+                        InventoryItem.id == delivery.inventory_item_id,
+                        and_(
+                            InventoryItem.reserved_order_id == order.id,
+                            InventoryItem.status == InventoryStatus.RESERVED,
+                        ),
+                    )
+                )
+                .values(
+                    status=InventoryStatus.SOLD, sold_order_id=order.id, reserved_order_id=None
+                )
+            )
     elif job is not None and job.status == ServiceWorkStatus.REVIEW:
         next_status = (
             ServiceWorkStatus.SENT if resolution == "delivered" else ServiceWorkStatus.SUBMITTED
@@ -824,7 +836,9 @@ async def create_partner(
     normalized_login = login_username.strip().lower()
     if not re.fullmatch(r"[a-z0-9_.-]{4,64}", normalized_login):
         raise HTTPException(400, "Tài khoản CTV chỉ gồm chữ thường, số, chấm, gạch ngang")
-    if await session.scalar(select(AdminAccount).where(AdminAccount.username == normalized_login)):
+    if normalized_login == get_settings().admin_username.strip().lower() or await session.scalar(
+        select(AdminAccount).where(AdminAccount.username == normalized_login)
+    ):
         raise HTTPException(400, "Tài khoản đăng nhập CTV đã tồn tại")
     partner = Partner(
         store_id=store.id,
@@ -1280,7 +1294,7 @@ async def toggle_bot_payment_account(
     account = await session.get(PaymentAccount, account_id)
     if bot is None or account is None or bot.store_id != account.store_id:
         raise HTTPException(404, "Không tìm thấy bot hoặc tài khoản thanh toán")
-    if account.partner_id not in {None, bot.partner_id}:
+    if account.partner_id != bot.partner_id:
         raise HTTPException(400, "Tài khoản thanh toán không được cấp cho CTV này")
     mapping = await session.scalar(
         select(BotPaymentAccount).where(
@@ -1491,11 +1505,12 @@ async def create_product(
     image: Annotated[UploadFile | None, File()] = None,
     post_purchase_note: Annotated[str, Form(max_length=2000)] = "",
     customer_info_prompt: Annotated[str, Form(max_length=1000)] = "",
-    otp_service_id: Annotated[str, Form(max_length=10)] = "",
+    otp_vip: Annotated[bool, Form()] = False,
     price_vnd: Annotated[int, Form(ge=0)] = 0,
     cost_price_vnd: Annotated[int, Form(ge=0)] = 0,
     product_type: Annotated[ProductType, Form()] = ProductType.AUTO_STOCK,
     warranty_days: Annotated[int, Form(ge=0)] = 0,
+    warranty_hours: Annotated[int, Form(ge=0, le=999)] = 0,
     duration_days: Annotated[int | None, Form(ge=0)] = None,
     external_account_url: Annotated[str, Form(max_length=500)] = "",
     is_pinned: Annotated[bool, Form()] = False,
@@ -1532,11 +1547,12 @@ async def create_product(
         image_mime=image_result[1] if image_result else None,
         post_purchase_note=post_purchase_note.strip(),
         customer_info_prompt=customer_info_prompt.strip() or None,
-        otp_service_id=otp_service_or_400(otp_service_id, product_type),
+        otp_service_id=otp_marker_or_400(otp_vip, product_type),
         price_vnd=price_vnd,
         cost_price_vnd=cost_price_vnd,
         product_type=product_type,
         warranty_days=warranty_days,
+        warranty_hours=warranty_hours,
         duration_days=duration_days,
         external_account_url_encrypted=(encrypt_secret(validated_url) if validated_url else None),
         status=(ProductStatus.DRAFT if product_type == ProductType.API_ACCOUNT else ProductStatus.ACTIVE),
@@ -1611,6 +1627,10 @@ async def product_type_change_problem(
         ).limit(1)
     ):
         return "Sản phẩm đang bật Tự mua từ nguồn. Hãy Tắt tự mua ở trang Nguồn hàng trước."
+    return await stock_in_use_problem(session, product)
+
+
+async def stock_in_use_problem(session: AsyncSession, product: Product) -> str:
     if await session.scalar(
         select(InventoryItem.id).where(
             InventoryItem.product_id == product.id,
@@ -1643,11 +1663,12 @@ async def update_product(
     post_purchase_image: Annotated[UploadFile | None, File()] = None,
     remove_post_purchase_image: Annotated[bool, Form()] = False,
     customer_info_prompt: Annotated[str, Form(max_length=1000)] = "",
-    otp_service_id: Annotated[str, Form(max_length=10)] = "",
+    otp_vip: Annotated[bool, Form()] = False,
     price_vnd: Annotated[int, Form(ge=0)] = 0,
     cost_price_vnd: Annotated[int, Form(ge=0)] = 0,
     product_status: Annotated[ProductStatus, Form()] = ProductStatus.DRAFT,
     warranty_days: Annotated[int, Form(ge=0)] = 0,
+    warranty_hours: Annotated[int, Form(ge=0, le=999)] = 0,
     duration_days: Annotated[int | None, Form(ge=0)] = None,
     external_account_url: Annotated[str, Form(max_length=500)] = "",
     is_pinned: Annotated[bool, Form()] = False,
@@ -1729,7 +1750,7 @@ async def update_product(
         product.post_purchase_image_data = None
         product.post_purchase_image_mime = None
     product.customer_info_prompt = customer_info_prompt.strip() or None
-    product.otp_service_id = otp_service_or_400(otp_service_id, product.product_type)
+    product.otp_service_id = otp_marker_or_400(otp_vip, product.product_type)
     product.price_vnd = price_vnd
     product.cost_price_vnd = cost_price_vnd
     source = await session.scalar(
@@ -1740,6 +1761,7 @@ async def update_product(
         await reprice_from_sources(session, product, source)
     product.status = product_status
     product.warranty_days = warranty_days
+    product.warranty_hours = warranty_hours
     product.duration_days = duration_days
     product.is_pinned = is_pinned
     if validated_url:
@@ -1829,7 +1851,9 @@ async def add_inventory(
     session: Annotated[AsyncSession, Depends(get_session)],
     payloads: Annotated[str, Form(min_length=1)],
     cost_vnd: Annotated[int, Form(ge=0)] = 0,
+    on_added=None,
 ) -> RedirectResponse:
+    """on_added(các dòng kho mới, đúng thứ tự dán): trang kho riêng ghi thêm trong cùng giao dịch."""
     product = await session.get(Product, product_id)
     if product is None or product.product_type != ProductType.AUTO_STOCK:
         raise HTTPException(400, "Chỉ sản phẩm AUTO_STOCK mới có kho")
@@ -1840,16 +1864,19 @@ async def add_inventory(
             409, "Sản phẩm đang dùng nguồn API; hãy tắt tự mua trước khi nhập kho tự quản."
         )
     lines = [line.strip() for line in payloads.splitlines() if line.strip()]
-    for line in lines:
-        session.add(
-            InventoryItem(
-                product_id=product.id,
-                encrypted_payload=encrypt_secret(line),
-                cost_vnd=cost_vnd,
-                status=InventoryStatus.AVAILABLE,
-            )
+    items = [
+        InventoryItem(
+            product_id=product.id,
+            encrypted_payload=encrypt_secret(line),
+            cost_vnd=cost_vnd,
+            status=InventoryStatus.AVAILABLE,
         )
+        for line in lines
+    ]
+    session.add_all(items)
     await session.flush()
+    if on_added is not None:
+        on_added(items)
     if not await announce_new_product_if_ready(session, product=product, created_by=admin):
         await queue_stock_added_notifications(
             session, product=product, added_count=len(lines), created_by=admin
@@ -2072,7 +2099,7 @@ async def sold_matches(
             or (order.delivered_at if order else None)
             or (delivery.sent_at if delivery else None)
         )
-        days = item.warranty_days_snapshot if item else None
+        span = item.warranty_span if item else None
         coverage = coverage_by_stock.get(stock.id)
         if coverage is not None and coverage.current_inventory_item_id != stock.id:
             warranty_state, warranty_text, warranty_end = "replaced", "Đã thay thế", None
@@ -2085,9 +2112,9 @@ async def sold_matches(
             )
             warranty_state = "active" if end_aware > now else "expired"
             warranty_text = "Còn bảo hành" if warranty_state == "active" else "Hết bảo hành"
-        elif days is None:
+        elif span is None:
             warranty_state, warranty_text, warranty_end = "unknown", "Chưa rõ", None
-        elif days <= 0:
+        elif not span:
             warranty_state, warranty_text, warranty_end = "none", "Không bảo hành", None
         elif delivered_at is None:
             warranty_state, warranty_text, warranty_end = "unknown", "Chưa rõ ngày giao", None
@@ -2095,7 +2122,7 @@ async def sold_matches(
             start = (
                 delivered_at.replace(tzinfo=UTC) if delivered_at.tzinfo is None else delivered_at
             )
-            warranty_end = start + timedelta(days=days)
+            warranty_end = start + span
             warranty_state = "active" if warranty_end > now else "expired"
             warranty_text = "Còn bảo hành" if warranty_state == "active" else "Hết bảo hành"
         if warranty and warranty_state != warranty:
@@ -2154,13 +2181,13 @@ async def sold_matches(
         ):
             continue
         delivered_at = order.delivered_at or job.sent_at
-        if item.warranty_days_snapshot <= 0:
+        if not item.warranty_span:
             warranty_state, warranty_text, warranty_end = "none", "Không bảo hành", None
         elif delivered_at is None:
             warranty_state, warranty_text, warranty_end = "unknown", "Chưa rõ ngày giao", None
         else:
             start = delivered_at.replace(tzinfo=UTC) if delivered_at.tzinfo is None else delivered_at
-            warranty_end = start + timedelta(days=item.warranty_days_snapshot)
+            warranty_end = start + item.warranty_span
             warranty_state = "active" if warranty_end > now else "expired"
             warranty_text = "Còn bảo hành" if warranty_state == "active" else "Hết bảo hành"
         if warranty and warranty_state != warranty:

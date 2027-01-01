@@ -14,6 +14,7 @@ from fastapi import Depends, File, Form, HTTPException, Query, Request, UploadFi
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import ext
 from app.core.security import decrypt_secret
 from app.db.session import get_session
 from app.models.audit import AuditLog
@@ -237,6 +238,27 @@ async def delete_category(
 
 
 # ---------- Thêm sản phẩm ----------
+def delivery_choice(value: str, form, duration_days) -> tuple[ProductType, ext.StockKind | None]:
+    """Ô Cách giao hàng: kiểu có sẵn hoặc một kiểu kho riêng (ext.StockKind). Sai thì HTTPException."""
+    kind = next((k for k in ext.stock_kinds() if k.key == value), None)
+    if kind is None:
+        try:
+            return ProductType(value), None
+        except ValueError:
+            raise HTTPException(400, "Cách giao hàng không hợp lệ") from None
+    if kind.duration_hint and not duration_days:
+        raise HTTPException(400, f"{kind.label}: hãy nhập thời hạn thuê (số ngày)")
+    try:
+        kind.check(form)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    return ProductType.AUTO_STOCK, kind
+
+
+async def stock_kind_forms(session, product_id=None) -> list[tuple[ext.StockKind, str]]:
+    return [(k, await k.form_html(session, product_id)) for k in ext.stock_kinds()]
+
+
 @router.get("/san-pham-moi")
 async def new_product_page(
     request: Request, identity: Owner, session: Session, dm: uuid.UUID | None = None
@@ -250,6 +272,7 @@ async def new_product_page(
         price_vnd=0,
         cost_price_vnd=0,
         warranty_days=0,
+        warranty_hours=0,
         description="",
         post_purchase_note="",
         is_available=True,
@@ -269,12 +292,14 @@ async def new_product_page(
         category=next((c for c in categories if c.id == blank.category_id), None),
         categories=categories,
         mapping=None,
+        kind_forms=await stock_kind_forms(session),
         hue=0,
     )
 
 
 @router.post("/san-pham-moi")
 async def create_product(
+    request: Request,
     identity: Checked,
     session: Session,
     category_id: Annotated[uuid.UUID, Form()],
@@ -289,11 +314,12 @@ async def create_product(
     web_image: Annotated[UploadFile | None, File()] = None,
     post_purchase_note: Annotated[str, Form(max_length=2000)] = "",
     customer_info_prompt: Annotated[str, Form(max_length=1000)] = "",
-    otp_service_id: Annotated[str, Form(max_length=10)] = "",
+    otp_vip: Annotated[bool, Form()] = False,
     price_vnd: Annotated[int, Form(ge=0)] = 0,
     cost_price_vnd: Annotated[int, Form(ge=0)] = 0,
-    product_type: Annotated[ProductType, Form()] = ProductType.AUTO_STOCK,
+    product_type: Annotated[str, Form(max_length=40)] = ProductType.AUTO_STOCK.value,
     warranty_days: Annotated[int, Form(ge=0)] = 0,
+    warranty_hours: Annotated[int, Form(ge=0, le=999)] = 0,
     duration_days: Annotated[int | None, Form(ge=0)] = None,
     external_account_url: Annotated[str, Form(max_length=500)] = "",
     is_pinned: Annotated[bool, Form()] = False,
@@ -305,7 +331,9 @@ async def create_product(
     await owner_category(session, category_id)
     in_category = select(Product.id).where(Product.category_id == category_id)
     before = set(await session.scalars(in_category))
+    form = await request.form()
     try:
+        base_type, kind = delivery_choice(product_type, form, duration_days)
         web = await read_web_image(web_image)
         await old.create_product(
             identity.username,
@@ -318,11 +346,12 @@ async def create_product(
             image=image,
             post_purchase_note=post_purchase_note,
             customer_info_prompt=customer_info_prompt,
-            otp_service_id=otp_service_id,
+            otp_vip=otp_vip,
             price_vnd=price_vnd,
             cost_price_vnd=cost_price_vnd,
-            product_type=product_type,
+            product_type=base_type,
             warranty_days=warranty_days,
+            warranty_hours=warranty_hours,
             duration_days=duration_days,
             external_account_url=external_account_url,
             is_pinned=is_pinned,
@@ -338,10 +367,12 @@ async def create_product(
     product.name_en = name_en.strip()
     product.description_en = description_en.strip()
     product.post_purchase_note_en = post_purchase_note_en.strip()
+    if kind is not None:
+        await kind.save(session, product, form)
     await session.commit()
     await save_web_image(session, product, web, False)
     note = "Đã thêm sản phẩm" + (
-        ". Thêm hàng ở Kho để bot bán" if product_type == ProductType.AUTO_STOCK else ""
+        ". Thêm hàng ở Kho để bot bán" if base_type == ProductType.AUTO_STOCK else ""
     )
     return go(with_msg(f"{P}/san-pham/{product_id}", "ok", note))
 
@@ -505,7 +536,14 @@ async def stock_product(session, product_id: uuid.UUID) -> Product:
     product = await session.get(Product, product_id)
     if product is None or product.partner_id is not None:
         raise HTTPException(404, "Không tìm thấy sản phẩm")
+    await own_stock_page(session, product)
     return product
+
+
+async def own_stock_page(session, product: Product) -> None:
+    """Hàng kho riêng có trang kho của nó: chuyển sang đó, không sửa kho ở trang chung."""
+    if kind := await ext.stock_kind_for(session, product.id):
+        raise HTTPException(303, headers={"Location": f"{P}{kind.stock_path(product.id)}"})
 
 
 @router.get("/kho/{product_id}")
@@ -598,6 +636,7 @@ async def owner_item(session, item_id: uuid.UUID) -> tuple[InventoryItem, Produc
     product = await session.get(Product, item.product_id) if item else None
     if product is None or product.partner_id is not None:
         raise HTTPException(404, "Không tìm thấy dòng kho")
+    await own_stock_page(session, product)
     return item, product
 
 

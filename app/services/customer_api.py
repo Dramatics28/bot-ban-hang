@@ -6,6 +6,9 @@ tồn, giá, ví nguồn, sổ ví). Loại hàng (`type`):
 - manual: giao tay (MANUAL_SERVICE thường). Thông tin khách (customer_info_prompt) gửi kèm lúc
   mua thay cho bot hỏi qua Telegram; nhân viên giao xong thì kết quả nằm ở `result`.
 - otp: thuê OTP (otp_service_id), mỗi đơn 1; số thuê và mã OTP trong `otp` khi worker có.
+- loại của dịch vụ cắm thêm (app/ext.py): trường riêng, kiểm tra với nguồn trước khi trừ ví
+  (quote_for_customer như bot). Nguồn chỉ cộng một phần mà không báo bao nhiêu thì đơn ở
+  stage needs_review chờ admin xử lý tay.
 - rental: thuê tài khoản (API_ACCOUNT), mỗi đơn 1; bot tự lấy tài khoản sau khi trả tiền, kết quả
   ở `result`, hạn dùng `expires_at` = lúc giao + duration_days.
 """
@@ -21,6 +24,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import ext
 from app.core.security import decrypt_secret
 from app.models.api_key import ApiOrderRequest, CustomerApiKey
 from app.models.catalog import (
@@ -42,6 +46,7 @@ from app.models.payment import (
 )
 from app.models.user import User, UserStatus
 from app.services.catalog import get_stock_count, product_shop_state
+from app.services.supplier_orders import buyable_stock, supplier_choices
 
 KEY_START = "sk_live_"
 TOUCH_EVERY = timedelta(minutes=1)
@@ -156,9 +161,11 @@ def _partner(column, bot: BotInstance):
 
 
 async def kind_of(session: AsyncSession, product: Product) -> str | None:
-    """auto / manual / otp / rental; None = chưa bán qua API (thuê tài khoản chưa cấu hình)."""
+    """auto / manual / otp / rental hoặc loại của dịch vụ cắm thêm; None = chưa bán qua API
+    (dịch vụ chưa mở, thuê tài khoản chưa cấu hình)."""
     if product.product_type == ProductType.AUTO_STOCK:
-        return "auto"
+        # hàng kho riêng cần nút trong bot, API chưa có chỗ tương ứng
+        return None if await ext.stock_kind_for(session, product.id) else "auto"
     if product.product_type == ProductType.API_ACCOUNT:
         # như create_pending_order: chưa có giá hoặc link lấy tài khoản thì chưa bán được
         ready = product.price_vnd > 0 and bool(product.external_account_url_encrypted)
@@ -167,7 +174,8 @@ async def kind_of(session: AsyncSession, product: Product) -> str | None:
         return None
     if product.otp_service_id is not None:
         return "otp"
-    return "manual"
+    found = await ext.service_for(session, product.id)
+    return "manual" if found is None else found[0].api_type
 
 
 def _plain(text: str | None) -> str:
@@ -205,7 +213,13 @@ async def products(session: AsyncSession, caller: Caller) -> list[dict]:
             "price_vnd": product.price_vnd,
         }
         if kind == "auto":
-            stock = await get_stock_count(session, product.id) if product.is_available else 0
+            stock = 0
+            if product.is_available:
+                choices = await supplier_choices(session, product.id)
+                if choices:
+                    stock = buyable_stock(choices)
+                else:
+                    stock = await get_stock_count(session, product.id)
             item.update(stock=stock, available=product.is_available and stock > 0,
                         max_quantity=min(stock, 99))
         else:
@@ -217,14 +231,21 @@ async def products(session: AsyncSession, caller: Caller) -> list[dict]:
                 item["max_quantity"] = 1
                 if kind == "rental":
                     item["duration_days"] = product.duration_days or None
-            else:
+            elif kind == "manual":
                 item["max_quantity"] = min(stock, 99) if stock is not None else 99
                 prompt = _plain(product.customer_info_prompt)
                 item["requires_info"] = bool(prompt)
                 item["info_prompt"] = prompt or None
+            else:
+                service, mapping, connection = await ext.service_for(session, product.id)
+                item.update(service.api_item(product, mapping, connection))
             if product.processing_time_text:
                 item["processing_time"] = product.processing_time_text
-        item.update(warranty_days=product.warranty_days, description=product.description or "")
+        item.update(
+            warranty_days=product.warranty_days,
+            warranty_hours=product.warranty_hours,
+            description=product.description or "",
+        )
         result.append(item)
     return result
 
@@ -257,7 +278,7 @@ WORK_DONE = (
 
 
 async def _refunded(session: AsyncSession, order: Order) -> int:
-    """Tiền đã hoàn về ví cho đơn (hoàn cả đơn hoặc một phần)."""
+    """Tiền đã hoàn về ví cho đơn (hoàn cả đơn, hoặc một phần)."""
     total = await session.scalar(
         select(func.coalesce(func.sum(WalletLedger.amount_vnd), 0)).where(
             WalletLedger.order_id == order.id,
@@ -293,6 +314,7 @@ async def order_view(session: AsyncSession, order: Order) -> dict:
         return view
     product = await session.get(Product, item.product_id) if item else None
     kind = (await kind_of(session, product) if product else None) or "manual"
+    service = next((s for s in ext.services() if s.api_type == kind), None)
     result = (
         decrypt_secret(job.result_encrypted)
         if job.result_encrypted and job.status in WORK_DONE and order.status != OrderStatus.PAID_OUT_OF_STOCK
@@ -306,6 +328,8 @@ async def order_view(session: AsyncSession, order: Order) -> dict:
             stage = "needs_review"  # admin đang kiểm tra và xử lý tay
         elif kind == "otp":
             stage = "waiting_otp" if job.otp_phone else "renting_number"
+        elif service is not None:
+            stage = service.api_stage
         elif kind == "rental":
             stage = "preparing"
         else:
@@ -313,6 +337,8 @@ async def order_view(session: AsyncSession, order: Order) -> dict:
     view.update(type=kind, status=status, stage=stage, result=result, accounts=[])
     if kind == "manual":
         view["customer_info"] = job.customer_info
+    elif service is not None:
+        view.update(service.api_view(job))
     elif kind == "rental":
         days = product.duration_days if product else None  # như expiry.py: hạn theo giá trị hiện tại
         view["duration_days"] = days or None
@@ -322,12 +348,10 @@ async def order_view(session: AsyncSession, order: Order) -> dict:
             else None
         )
     elif kind == "otp":
-        from app.services.otp_rental import international
-
         code = OTP_CODE.search(result or "")
         view["otp"] = {
             "phone": job.otp_phone,
-            "phone_international": international(job.otp_phone) if job.otp_phone else None,
+            "phone_international": _international(job.otp_phone) if job.otp_phone else None,
             "expires_at": _iso(job.otp_expires_at),
             "code": code.group(1).strip() if code else None,
         }
@@ -364,6 +388,11 @@ async def recent_orders(session: AsyncSession, caller: Caller, limit: int) -> li
 TAG = re.compile(r"<[^>]+>")
 
 
+def _international(phone: str) -> str:
+    digits = phone.lstrip("+")
+    return "+84" + digits[1:] if digits.startswith("0") else "+" + digits
+
+
 def _text(message: str) -> str:
     """Lời báo của bot (HTML) thành chữ thường cho API."""
     return html.unescape(TAG.sub("", str(message))).strip()
@@ -386,6 +415,12 @@ def _check_info(product: Product, value: str | None) -> str | None:
     return value
 
 
+def _check_price(price: int, expected: int | None) -> None:
+    if expected is not None and price > expected:
+        amount = f"{price:,}đ".replace(",", ".")
+        raise ApiError(400, "price_changed", f"Giá vừa đổi thành {amount} mỗi món, ví chưa bị trừ")
+
+
 async def buy(
     session: AsyncSession,
     caller: Caller,
@@ -394,10 +429,12 @@ async def buy(
     quantity: int,
     client_ref: str | None,
     customer_info: str | None = None,
+    extra: dict | None = None,  # trường riêng của dịch vụ cắm thêm
+    expected_price: int | None = None,  # giá mỗi món đại lý đã thấy: giá cao hơn thì không mua
 ) -> tuple[Order, bool]:
     """Mua và trả tiền bằng ví trong 1 giao dịch. (đơn, True nếu là đơn cũ cùng client_ref).
     Lỗi: ApiError; caller phải rollback."""
-    from app.services.orders import OrderError, create_pending_order
+    from app.services.orders import OrderError, PriceChangedError, create_pending_order
     from app.services.payments import WalletPurchaseError, pay_order_with_wallet
     from app.services.supplier_funds import SupplierFundsError
 
@@ -420,14 +457,28 @@ async def buy(
     kind = await kind_of(session, product)
     if kind is None:
         raise ApiError(400, "not_supported", "Sản phẩm này chưa bán qua API, hãy mua trên bot")
-    info = None
-    if not 1 <= quantity <= 99:
-        raise ApiError(400, "invalid_quantity", "Số lượng phải từ 1 đến 99")
-    if kind in ("otp", "rental") and quantity != 1:
-        raise ApiError(400, "invalid_quantity", "Sản phẩm này mỗi đơn đúng 1")
-    if kind == "manual":
-        info = _check_info(product, customer_info)
-    if await balance(session, caller) < product.price_vnd * quantity:
+    service_input = info = None
+    total = product.price_vnd * quantity
+    service = next((s for s in ext.services() if s.api_type == kind), None)
+    if service is not None and service.asks_first:
+        if not (await product_shop_state(session, product)).available:
+            raise ApiError(409, "purchase_failed", "Sản phẩm đang tạm ngưng")
+        try:
+            offer = await service.quote(session, product, service.api_input(extra or {}))
+        except ext.InputError as exc:
+            raise ApiError(400, service.api_input_error, _text(exc)) from exc
+        if offer.short_note:
+            raise ApiError(400, service.api_input_error, offer.short_note)
+        service_input, quantity, total = offer.text, offer.quantity, offer.total_vnd
+    else:
+        if not 1 <= quantity <= 99:
+            raise ApiError(400, "invalid_quantity", "Số lượng phải từ 1 đến 99")
+        if kind in ("otp", "rental") and quantity != 1:
+            raise ApiError(400, "invalid_quantity", "Sản phẩm này mỗi đơn đúng 1")
+        if kind == "manual":
+            info = _check_info(product, customer_info)
+        _check_price(product.price_vnd, expected_price)
+    if await balance(session, caller) < total:
         raise ApiError(402, "insufficient_balance", "Số dư ví không đủ")
     try:
         order = await create_pending_order(
@@ -436,7 +487,9 @@ async def buy(
             product_id=product.id,
             quantity=quantity,
             bot_instance_id=caller.bot.id,
+            service_input=service_input,
         )
+        _check_price(order.items[0].unit_price_vnd, expected_price)
         order = await pay_order_with_wallet(
             session, order_id=order.id, user_id=caller.user.id, bot_instance_id=caller.bot.id
         )
@@ -445,6 +498,8 @@ async def buy(
     except WalletPurchaseError as exc:
         code = "insufficient_balance" if "Số dư" in str(exc) else "purchase_failed"
         raise ApiError(402 if code == "insufficient_balance" else 409, code, str(exc)) from exc
+    except PriceChangedError as exc:
+        raise ApiError(400, "price_changed", str(exc)) from exc
     except OrderError as exc:
         raise ApiError(409, "purchase_failed", str(exc)) from exc
     order.source = OrderSource.API
