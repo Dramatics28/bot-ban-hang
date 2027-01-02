@@ -17,6 +17,8 @@ MESSAGES = {
         "wallet_history": "💳 Ví & lịch sử",
         "account": "👤 Tài khoản",
         "quick_products": "🛒 Sản phẩm",
+        "open_web_app": "🛍 Mở cửa hàng",
+        "open_web_app_preview": "🛍 Xem trước cửa hàng (khách chưa thấy)",
         "quick_account": "👤 Tài khoản",
         "quick_orders": "📦 Đơn hàng",
         "quick_support": "💬 Hỗ trợ",

@@ -18,7 +18,7 @@ from app.models.organization import BotInstance, Store
 COLORS = ("primary", "success", "danger", "none")
 COLOR_KEYS = ("cat_ok", "cat_out", "cat_paused", "prod_ok", "prod_out", "sys")
 PARTS = ("cat", "feat", "refresh", "btns")
-BUTTONS = ("account", "topup", "support", "api", "language")
+BUTTONS = ("account", "topup", "support", "api", "language", "webapp")
 MAX_WELCOME = 3900  # Telegram cắt tin ở 4096 ký tự; chừa chỗ cho dòng "Chọn sản phẩm…"
 DEFAULT_HOME = {  # đúng như bot đang hiện trước khi có trang chủ chung
     "welcome_vi": "",
@@ -41,6 +41,7 @@ DEFAULT_HOME = {  # đúng như bot đang hiện trước khi có trang chủ ch
         {"id": "support", "on": False},
         {"id": "api", "on": False},
         {"id": "language", "on": True},  # chỉ hiện ở bot "Khách tự chọn"
+        {"id": "webapp", "on": False},  # web app mua hàng; luôn nằm riêng một hàng trên cùng
     ],
     "support": "",
 }
@@ -149,7 +150,10 @@ def welcome_text(home: dict, language: str, shop_name: str, *, empty: bool) -> s
 
 def _merged(saved: dict | None) -> dict:
     home = copy.deepcopy(DEFAULT_HOME)
-    home.update({key: value for key, value in (saved or {}).items() if key in home})
+    home.update({key: copy.deepcopy(value) for key, value in (saved or {}).items() if key in home})
+    # bản lưu từ trước khi có nút mới: thêm nút đó theo mặc định, không thì trang sửa không lưu được
+    have = {entry["id"] for entry in home["buttons"]}
+    home["buttons"] += [dict(b) for b in DEFAULT_HOME["buttons"] if b["id"] not in have]
     return home
 
 

@@ -150,6 +150,16 @@ async def test_docs_page_both_languages(maker):  # noqa: F811
         en = await c.get("/api/docs?lang=en")
     assert vi.status_code == 200 and "API đại lý" in vi.text and "https://test/api/v1" in vi.text
     assert en.status_code == 200 and "Reseller API" in en.text
+    d = await seed(maker)
+    async with client(None) as c:
+        item = (await c.get("/api/v1/products", headers=h(d["raw"]))).json()["products"][0]
+        bad = await c.post("/api/v1/orders", headers=h(d["raw"]), json={})
+    assert bad.status_code == 422 and "detail" in bad.json() and "error" not in bad.json()
+    fields = set(item) - {"id", "type", "name", "category", "price_vnd"}
+    assert "warranty_hours" in fields
+    for page in (vi.text, en.text):  # trường nào API trả thì tài liệu phải giải thích
+        assert not [f for f in fields if f"<code>{f}</code>" not in page]
+        assert not re.search(r"\{(types|products|examples|quantity|stages|errors|note|BASE)\}", page)
 
 
 async def test_admin_creates_shows_once_and_revokes(maker):  # noqa: F811

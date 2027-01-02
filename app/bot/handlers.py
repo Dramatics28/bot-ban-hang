@@ -71,6 +71,7 @@ from app.services.admin_telegram import (
     CANCEL_NO,
     CANCEL_OK,
     REPLY_HINT,
+    admin_ids_for_bot,
     cancel_failed_order,
     cancel_keyboard,
     cancellable_order,
@@ -239,7 +240,20 @@ async def _callback_language(session, callback: CallbackQuery) -> str:
     return user_language(user.language_code if user else "vi")
 
 
-async def _home_content(session, telegram_bot_id: int, language: str):
+def _web_app_url(bot_instance: BotInstance, language: str, private: bool) -> str:
+    """Địa chỉ web app, "" khi không mở được: chat nhóm, khách tiếng Anh, chưa có tên miền https."""
+    from app.core.config import get_settings
+
+    base = (get_settings().public_base_url or "").rstrip("/")
+    if not private or language != "vi" or not base.startswith("https://"):
+        return ""
+    return f"{base}/cua-hang/{bot_instance.id}"
+
+
+async def _home_content(
+    session, telegram_bot_id: int, language: str, *, viewer: int = 0
+):
+    """viewer: ID Telegram của người đang xem trong chat riêng, 0 nếu là chat nhóm."""
     bot_instance = await _find_bot_instance(session, telegram_bot_id)
     configuration = await get_bot_configuration(session, bot_instance.id)
     home = await home_for_bot(session, bot_instance)
@@ -255,7 +269,13 @@ async def _home_content(session, telegram_bot_id: int, language: str):
         configuration.shop_name if configuration else "Cửa hàng",
         empty=not products and not categories,
     )
-    return welcome, shop_keyboard(products, categories, language, home)
+    url = _web_app_url(bot_instance, language, bool(viewer))
+    # nút chưa bật: admin của shop vẫn thấy để xem trước, khách thì không
+    preview = bool(
+        url and bot_instance.partner_id is None
+        and viewer in await admin_ids_for_bot(session, bot_instance.id)
+    )
+    return welcome, shop_keyboard(products, categories, language, home, url, preview)
 
 
 async def _product_content(session, telegram_bot_id: int, product_id: uuid.UUID, language: str):
@@ -492,7 +512,9 @@ async def start(message: Message, state: FSMContext | None = None) -> None:
                 opening_message = "🌐 Chọn ngôn ngữ…"
             else:
                 language = user_language(user.language_code)
-                welcome_message, keyboard = await _home_content(session, message.bot.id, language)
+                welcome_message, keyboard = await _home_content(
+                    session, message.bot.id, language, viewer=message.chat.id if message.chat.type == "private" else 0
+                )
                 opening_message = "🛍 Đang mở cửa hàng…"
     # Remove a reply keyboard left by older bot versions, then turn the same
     # message into the language prompt or shop menu.
@@ -519,7 +541,9 @@ async def command_menu(message: Message) -> None:
             await start(message)
             return
         language = user_language(user.language_code)
-        text, keyboard = await _home_content(session, message.bot.id, language)
+        text, keyboard = await _home_content(
+            session, message.bot.id, language, viewer=message.chat.id if message.chat.type == "private" else 0
+        )
     await message.answer(text, reply_markup=keyboard)
 
 
@@ -855,7 +879,9 @@ async def set_language(callback: CallbackQuery) -> None:
         user.language_code = chosen
         user.language_selected_at = datetime.now(UTC)
         await session.flush()
-        text, keyboard = await _home_content(session, callback.bot.id, language)
+        text, keyboard = await _home_content(
+            session, callback.bot.id, language, viewer=callback.message.chat.id if callback.message.chat.type == "private" else 0
+        )
         await session.commit()
     await callback.message.edit_text(text, reply_markup=keyboard)
     await callback.answer(t(language, "language_saved"))
@@ -867,7 +893,9 @@ async def home(callback: CallbackQuery, state: FSMContext) -> None:
     await state.clear()
     async with SessionLocal() as session:
         language = await _callback_language(session, callback)
-        text, keyboard = await _home_content(session, callback.bot.id, language)
+        text, keyboard = await _home_content(
+            session, callback.bot.id, language, viewer=callback.message.chat.id if callback.message.chat.type == "private" else 0
+        )
     try:
         if callback.message.photo:
             await callback.message.answer(text, reply_markup=keyboard)

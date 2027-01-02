@@ -74,6 +74,7 @@ BUTTON_INFO = {  # tên, việc khi bấm
     "support": ("💬 Hỗ trợ", "Mở chat với username hỗ trợ"),
     "api": ("🔑 API", "Khách bấm thấy: liên hệ hỗ trợ để mở API"),
     "language": ("🌐 Ngôn ngữ", "Chỉ hiện ở bot Khách tự chọn"),
+    "webapp": ("🛍 Mở cửa hàng", "Mở web app mua hàng; luôn ở hàng trên cùng, chỉ khách tiếng Việt thấy"),
 }
 HOME_EDITOR = {  # biến _trang_chu.html cần, giống nhau ở trang chung và trang riêng
     "COLORS": COLORS,
@@ -113,7 +114,10 @@ async def home_preview(session: AsyncSession, home: dict, language: str, shop_na
     ]
     token = bot_language.set(fixed)  # bot đặt sẵn ngôn ngữ thì không có nút Ngôn ngữ
     try:
-        markup = shop_keyboard(products, categories, language, home)
+        markup = shop_keyboard(
+            products, categories, language, home,
+            "https://example.com" if language == "vi" else "",  # chỉ vẽ nút, không mở
+        )
     finally:
         bot_language.reset(token)
     rows = [

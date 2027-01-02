@@ -18,6 +18,7 @@ from app.web.old_links import router as old_links_router
 from app.web.partner import router as partner_router
 from app.web.staff import router as staff_router
 from app.web.touch_icon import router as touch_icon_router
+from app.web.webapp import router as webapp_router
 from app.web.webhooks import router as webhook_router
 
 
@@ -79,6 +80,7 @@ app.include_router(partner_router)
 app.include_router(staff_router)
 app.include_router(webhook_router)
 app.include_router(customer_api_router)
+app.include_router(webapp_router)
 ext.register_web(app)  # trang riêng của shop, nếu có app/rieng
 
 

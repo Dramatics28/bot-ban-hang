@@ -194,6 +194,15 @@ Giữ kín như mật khẩu; lộ key thì thu hồi và tạo key mới. Mỗi
 <tr><td><code>manual</code><br>Giao tay</td><td><code>product_id</code>, <code>quantity</code>; nếu <code>requires_info</code> là true thì gửi thêm <code>customer_info</code> theo <code>info_prompt</code> (ví dụ email)</td><td>Nhân viên xử lý rồi giao. Gọi lại <code>GET /orders/{mã đơn}</code> tới khi <code>completed</code>, xem <code>result</code></td></tr>
 <tr><td><code>otp</code><br>Thuê OTP</td><td><code>product_id</code> (mỗi đơn 1)</td><td>Vài giây sau có số trong <code>otp.phone</code>. Dùng số đó để nhận mã, mã về trong <code>otp.code</code>. Không có mã trước <code>otp.expires_at</code> thì tự hoàn ví (<code>refunded</code>)</td></tr>
 {types}<tr><td><code>rental</code><br>Thuê tài khoản</td><td><code>product_id</code> (mỗi đơn 1)</td><td>Bot tự chuẩn bị tài khoản, thường trong vài chục giây. Xong thì <code>completed</code>, thông tin đăng nhập trong <code>result</code>, hạn dùng trong <code>expires_at</code> (thời gian thuê: <code>duration_days</code> ngày)</td></tr></table>
+<p>Các trường khác trong <code>/products</code>:</p>
+<table><tr><th>Trường</th><th>Ý nghĩa</th></tr>
+<tr><td><code>stock</code></td><td>Số còn bán được. <code>null</code> là không giới hạn</td></tr>
+<tr><td><code>available</code></td><td>false là đang hết hàng hoặc tạm ngưng, chưa mua được</td></tr>
+<tr><td><code>max_quantity</code></td><td>Số lượng nhiều nhất cho một đơn</td></tr>
+<tr><td><code>warranty_days</code>, <code>warranty_hours</code></td><td>Thời gian bảo hành, <b>cộng cả hai</b>. Ví dụ 1 và 12 là 1 ngày 12 giờ; 0 và 2 là 2 giờ; cả hai bằng 0 là không bảo hành</td></tr>
+<tr><td><code>duration_days</code></td><td>Chỉ có ở <code>rental</code>: số ngày thuê</td></tr>
+<tr><td><code>processing_time</code></td><td>Thời gian xử lý dự kiến (chữ). Chỉ có khi shop đã ghi, không có ở <code>auto</code></td></tr>
+<tr><td><code>description</code></td><td>Mô tả sản phẩm, có thể rỗng</td></tr></table>
 <h2>5. Ví dụ</h2>
 <p>Xem số dư:</p>
 <pre><code>curl {BASE}/api/v1/me -H "X-API-Key: $KEY"
@@ -204,12 +213,12 @@ Giữ kín như mật khẩu; lộ key thì thu hồi và tạo key mới. Mỗi
 
 {"products": [
   {"id": "6f1c…", "type": "auto", "name": "ChatGPT Plus 1 tháng", "category": "AI",
-   "price_vnd": 120000, "stock": 14, "available": true, "max_quantity": 14, …},
+   "price_vnd": 120000, "stock": 14, "available": true, "max_quantity": 14,
+   "warranty_days": 1, "warranty_hours": 12, "description": "…"},
   {"id": "8a2d…", "type": "manual", "name": "Nâng cấp Gemini", "price_vnd": 90000,
    "stock": null, "available": true, "max_quantity": 99,
    "requires_info": true, "info_prompt": "Gửi email tài khoản cần nâng cấp", …},
   {"id": "1b7e…", "type": "otp", "name": "OTP ChatGPT", "price_vnd": 15000, "max_quantity": 1, …}{products}]}</code></pre>
-<p><code>stock: null</code> là không giới hạn số lượng.</p>
 <p>Mua hàng giao tự động (nên gửi <code>client_ref</code> là mã đơn bên bạn, để gửi lại khi mất mạng không bị mua 2 lần):</p>
 <pre><code>curl -X POST {BASE}/api/v1/orders -H "X-API-Key: $KEY" \\
   -H "Content-Type: application/json" \\
@@ -264,7 +273,8 @@ Không gửi thì đơn tính theo giá hiện tại.</p>
 <tr><td>400</td><td><code>invalid_quantity</code>, <code>not_supported</code>, <code>invalid_client_ref</code></td><td>Dữ liệu gửi lên chưa đúng</td></tr>
 <tr><td>400</td><td><code>info_required</code>, <code>invalid_info</code></td><td>Giao tay: thiếu hoặc sai <code>customer_info</code></td></tr>
 <tr><td>400</td><td><code>price_changed</code></td><td>Giá vừa tăng (cao hơn <code>X-Expected-Price</code> nếu bạn có gửi), ví không bị trừ</td></tr>
-{errors}<tr><td>402</td><td><code>insufficient_balance</code></td><td>Số dư ví không đủ, hãy nạp thêm trên bot</td></tr>
+{errors}<tr><td>422</td><td>(không có)</td><td>Yêu cầu sai định dạng, ví dụ thiếu <code>product_id</code>. Nội dung trả về nằm trong <code>detail</code>, không có <code>error</code></td></tr>
+<tr><td>402</td><td><code>insufficient_balance</code></td><td>Số dư ví không đủ, hãy nạp thêm trên bot</td></tr>
 <tr><td>404</td><td><code>product_not_found</code>, <code>order_not_found</code></td><td>Không tìm thấy</td></tr>
 <tr><td>409</td><td><code>purchase_failed</code>, <code>temporarily_unavailable</code></td><td>Hết hàng hoặc tạm chưa mua được, ví không bị trừ</td></tr></table>
 <p class="note">Khi gặp lỗi, ví không bị trừ tiền.{note}</p>"""
@@ -291,6 +301,15 @@ Keep it secret like a password; if it leaks, revoke it and create a new one. Eac
 <tr><td><code>manual</code></td><td><code>product_id</code>, <code>quantity</code>; if <code>requires_info</code> is true also <code>customer_info</code> as <code>info_prompt</code> asks (e.g. an email)</td><td>Staff deliver it. Poll <code>GET /orders/{order_code}</code> until <code>completed</code>, read <code>result</code></td></tr>
 <tr><td><code>otp</code></td><td><code>product_id</code> (one per order)</td><td>The rented number appears in <code>otp.phone</code>, the code in <code>otp.code</code>. No code before <code>otp.expires_at</code>: refunded automatically</td></tr>
 {types}<tr><td><code>rental</code></td><td><code>product_id</code> (one per order)</td><td>The account is prepared automatically, usually within seconds. <code>completed</code> with login details in <code>result</code> and the end of the rental in <code>expires_at</code> (<code>duration_days</code> days)</td></tr></table>
+<p>Other fields in <code>/products</code>:</p>
+<table><tr><th>Field</th><th>Meaning</th></tr>
+<tr><td><code>stock</code></td><td>How many can be bought. <code>null</code> means unlimited</td></tr>
+<tr><td><code>available</code></td><td>false: out of stock or paused, cannot be bought now</td></tr>
+<tr><td><code>max_quantity</code></td><td>Largest quantity for one order</td></tr>
+<tr><td><code>warranty_days</code>, <code>warranty_hours</code></td><td>Warranty length, <b>added together</b>. 1 and 12 is 1 day 12 hours; 0 and 2 is 2 hours; both 0 is no warranty</td></tr>
+<tr><td><code>duration_days</code></td><td><code>rental</code> only: length of the rental in days</td></tr>
+<tr><td><code>processing_time</code></td><td>Expected processing time (text). Only when the shop has set it, never for <code>auto</code></td></tr>
+<tr><td><code>description</code></td><td>Product description, may be empty</td></tr></table>
 <h2>5. Examples</h2>
 <pre><code>curl {BASE}/api/v1/products -H "X-API-Key: $KEY"
 
@@ -329,6 +348,7 @@ to get a <code>price_changed</code> error, without being charged, if the price w
 <tr><td>403</td><td><code>account_locked</code>, <code>shop_closed</code></td></tr>
 <tr><td>400</td><td><code>invalid_quantity</code>, <code>not_supported</code>, <code>invalid_client_ref</code>, <code>info_required</code>, <code>invalid_info</code>, <code>price_changed</code>{errors}</td></tr>
 <tr><td>402</td><td><code>insufficient_balance</code></td></tr>
+<tr><td>422</td><td>Malformed request, e.g. no <code>product_id</code>. The body has <code>detail</code> instead of <code>error</code></td></tr>
 <tr><td>404</td><td><code>product_not_found</code>, <code>order_not_found</code></td></tr>
 <tr><td>409</td><td><code>purchase_failed</code>, <code>temporarily_unavailable</code></td></tr></table>
 <p class="note">On any error the wallet is not charged.{note}</p>"""

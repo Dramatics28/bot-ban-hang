@@ -6,6 +6,7 @@ from aiogram.types import (
     InlineKeyboardMarkup,
     KeyboardButton,
     ReplyKeyboardMarkup,
+    WebAppInfo,
 )
 
 from app.bot.i18n import can_choose_language, local, t
@@ -191,8 +192,12 @@ def shop_keyboard(
     categories: list[CategoryShopState],
     language: str = "vi",
     home: dict | None = None,
+    web_app_url: str = "",
+    web_app_preview: bool = False,
 ) -> InlineKeyboardMarkup:
-    """Trang chủ bot theo cấu hình trang chủ chung (app/services/bot_home.py)."""
+    """Trang chủ bot theo cấu hình trang chủ chung (app/services/bot_home.py).
+
+    web_app_url rỗng = không có nút web app (chat nhóm: Telegram từ chối cả tin nếu có nút này)."""
     home = home or DEFAULT_HOME
     colors = home["colors"]
     sys = _style(colors["sys"])
@@ -227,11 +232,16 @@ def shop_keyboard(
     system = [
         button
         for entry in home["buttons"]
-        if entry["on"] and (button := _system_button(entry["id"], language, sys, home["support"]))
+        if entry["on"] and entry["id"] != "webapp" and (button := _system_button(entry["id"], language, sys, home["support"]))
     ]
     cols = home["cols"]
     parts["btns"] = [system[i : i + cols] for i in range(0, len(system), cols)]
     rows = [row for part in home["order"] for row in parts[part]]
+    shown = any(b["id"] == "webapp" and b["on"] for b in home["buttons"])
+    if web_app_url and (shown or web_app_preview):
+        rows.insert(0, [InlineKeyboardButton(
+            text=t(language, "open_web_app" if shown else "open_web_app_preview"), web_app=WebAppInfo(url=web_app_url), style="success"
+        )])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 

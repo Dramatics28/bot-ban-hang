@@ -10,7 +10,7 @@ import re
 from datetime import UTC, datetime
 
 from aiogram import Bot
-from sqlalchemy import or_, select, update
+from sqlalchemy import or_, select, true, update
 
 from app import ext
 from app.db.session import SessionLocal
@@ -36,7 +36,7 @@ def _money(value: int) -> str:
     return f"{value:,}đ".replace(",", ".")
 
 
-def _waiting_query(user_id, bot_instance_id):
+def _waiting_query(user_id, bot_instance_id, order_id=None):
     return (
         select(
             ServiceWorkOrder,
@@ -50,6 +50,7 @@ def _waiting_query(user_id, bot_instance_id):
         .join(Product, Product.id == OrderItem.product_id)
         .where(
             Order.user_id == user_id,
+            true() if order_id is None else Order.id == order_id,
             Order.bot_instance_id == bot_instance_id,
             Order.status == OrderStatus.PAID,
             ServiceWorkOrder.status == ServiceWorkStatus.READY,
@@ -150,9 +151,12 @@ async def request_customer_info(bot: Bot | None = None) -> int:
     return sent
 
 
-async def save_customer_info(session, *, user_id, bot_instance_id, text: str) -> str | None:
-    """Store a reply on the oldest waiting order; returns the bot's answer, None if none waits."""
-    row = (await session.execute(_waiting_query(user_id, bot_instance_id))).first()
+async def save_customer_info(
+    session, *, user_id, bot_instance_id, text: str, order_id=None
+) -> str | None:
+    """Store a reply on the oldest waiting order (or on order_id, when the customer picked one);
+    returns the bot's answer, None if none waits."""
+    row = (await session.execute(_waiting_query(user_id, bot_instance_id, order_id))).first()
     if row is None:
         return None
     job, order, product_name, prompt, product_id = row
